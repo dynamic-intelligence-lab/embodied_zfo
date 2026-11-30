@@ -2,41 +2,26 @@
 Train a PPO actor-critic (Stable-Baselines3) to keep glucose near the target, then compare it with a
 random policy (a lower bound) on the same evaluation episodes (training/metrics.py). Trained agents are
 compared with each other across runs (eval.npz, viz/compare_training.py).
-Run with: python training/train_ppo.py [--timesteps N] [--name NAME] [--hide [FLAG ...]] [--eat-cost RULE]
-                                     [--food-regrowth-interval S] [--food-per-regrowth N] [--episode-duration S]
-                                     [--sensing-range R] [--reward drive|range] [--glucose-range LOW HIGH]
-                                     [--starvation-penalty P] [--intake-amount G]
-                                     [--glucose-start LOW HIGH] [--observe-wall]
-(writes runs/NAME/: model, env_kwargs.json, progress.csv, train_episodes.npz, eval.npz)
-Defaults (since 2026-11-03): can_eat and in_reach hidden, attempt cost, one pellet regrown every 10 s,
-300 s episodes (HIDE_FLAGS, EAT_COST, FOOD_REGROWTH_INTERVAL, EPISODE_DURATION below).
---hide FLAG ... drops those flags from the observation (ZebrafishEnv's observe_can_eat / observe_in_reach);
-  --hide with no flags observes both.
---observe-wall: add hit_wall (1 if the last move pushed into a wall) to the observation (ZebrafishEnv's
-  observe_wall; default off). Runs whose env_kwargs.json lacks it replay without it.
---eat-cost none | attempt | press: failed EATs are free (GridWorld) | a press with the cooldown passed
-  restarts it, eaten or not (eat_attempt_resets_cooldown) | every press restarts it, even during the
-  cooldown (eat_press_resets_cooldown).
---food-regrowth-interval S: one pellet grows every S seconds while the arena holds fewer than n_food
-  (ZebrafishEnv's food_regrowth_interval); 0 turns regrowth off.
---food-per-regrowth N: grow N pellets at each of those ticks instead of one (food_per_regrowth), i.e.
-  food arrives in batches; the mean rate is N / S pellets per second.
---episode-duration S: episode time limit in seconds (ZebrafishEnv's episode_duration; the env default is 120).
---sensing-range R: pellets farther than R (arena units) are not sensed (ZebrafishEnv's sensing_range);
-  0 = the arena diagonal, i.e. sees everything (the default).
---reward drive | range: reward the reduction in distance from the glucose target (default) | +1 per second
-  with glucose inside --glucose-range LOW HIGH (default 40 60), 0 outside it, and -P once on starving
-  (--starvation-penalty, default 100) (ZebrafishEnv's reward_mode, glucose_range, starvation_penalty).
---intake-amount G: glucose gained per pellet eaten (ZebrafishEnv's intake_amount; default INTAKE_AMOUNT, 10).
---glucose-start LOW HIGH: starting glucose drawn uniformly from [LOW, HIGH] at every reset (ZebrafishEnv's
-  glucose_start; default GLUCOSE_START, 20 80). Runs whose env_kwargs.json lacks it replay with GLUCOSE_START.
-env_kwargs.json records every one of these settings explicitly, so a run replays the same however the
-defaults change. ZebrafishEnv's own defaults are unchanged (all flags observed, no cost), so runs saved
-with env_kwargs.json = {} still replay as trained.
+Run with: python training/train_ppo.py [--config CONFIG] [--name NAME] [--seed S] [--set SECTION.KEY=VALUE ...]
+(writes runs/NAME/: model, config.yaml, progress.csv, train_episodes.npz, eval.npz)
 
-Choices for this first run (see docs/PORTING_NOTES.md):
- - gamma from a horizon in seconds, exp(-dt / HORIZON), so the planning horizon does not change with dt
- - glucose_start sampled in GLUCOSE_START at every reset, so the agent also experiences being sated
+Every setting lives in a YAML config (training/config.py): configs/default.yaml holds the defaults, key by
+key with comments, and an experiment file in configs/ lists only what it changes. Its three sections are
+env (ZebrafishEnv kwargs, passed straight through), ppo (SB3 hyperparameters and MLP sizes) and run
+(timesteps, seed).
+--config CONFIG: a file path, or a name in configs/ (".yaml" optional); default configs/default.yaml.
+--name NAME: run directory (default: the config's name, plus _seedS when the seed is not 0).
+--seed S: shortcut for --set run.seed=S, to train seeds of one config.
+--set SECTION.KEY=VALUE ...: one-off overrides, values parsed as YAML, e.g.
+  --set env.sensing_range=15 ppo.net_arch=[256,256] run.timesteps=1.5e6
+The resolved config is saved to runs/NAME/config.yaml, so a run replays the same however the defaults
+change. Runs from before 2026-11-30 have env_kwargs.json instead (load_env_kwargs reads either);
+ZebrafishEnv's own defaults are unchanged (all flags observed, no cost), so runs saved with
+env_kwargs.json = {} still replay as trained.
+
+Choices (see docs/PORTING_NOTES.md):
+ - gamma from a horizon in seconds, exp(-dt / horizon), so the planning horizon does not change with dt
+ - glucose_start sampled at every reset, so the agent also experiences being sated
  - actions rescaled to [-1, 1] (RescaleAction): PPO's Gaussian starts at mean 0, std 1, which maps to
    the middle of each command's range instead of half the samples clipping at move_cmd = 0
  - no VecNormalize: observations are already in [-1, 1] and the reward is scaled in the env
@@ -44,8 +29,6 @@ Choices for this first run (see docs/PORTING_NOTES.md):
 
 import argparse
 import functools
-import json
-import math
 import os
 from pathlib import Path
 
@@ -56,77 +39,29 @@ from stable_baselines3.common.callbacks import BaseCallback
 from stable_baselines3.common.env_util import make_vec_env
 from stable_baselines3.common.logger import configure
 
+from training.config import (DEFAULT_CONFIG, REPO_ROOT, RUNS_DIR, load_config, load_run_config,
+                             resolve_config_path, save_config)
 from training.metrics import (episode_metrics, evaluate, ppo_policy, print_comparison, stack_episodes,
                               summarize)
 from zfo.env import ZebrafishEnv
-from zfo.metabolism import GLUCOSE_RANGE, INTAKE_AMOUNT, STARVATION_PENALTY
+from zfo.metabolism import GLUCOSE_RANGE
 from zfo.policies import random_policy
 
+# fallbacks for env kwargs a run's config does not set (runs saved before these were recorded);
+# the current defaults are in configs/default.yaml
 DT = 0.1                          # s per step
-HORIZON = 30.0                    # s; discounting time constant (~ the glucose half-life). This represents the agent's planning range. TODO can be informed by literature
-GAMMA = math.exp(-DT / HORIZON)   # ~0.9967 at dt = 0.1; gamma is the actual discount factor, and we make it dt-independent by deriving it from a time constant. The agent sees the same planning horizon at any dt.
 GLUCOSE_START = (20.0, 80.0)      # range for the starting glucose
-N_ENVS = 8                        # parallel copies of the env
-N_STEPS = 1024                    # steps per env per rollout (8192 per PPO update)
-TOTAL_TIMESTEPS = 1_000_000       # ~28 simulated hours
-SEED = 0
-RUNS_DIR = Path(__file__).resolve().parents[1] / "runs"   # repo-root runs/, wherever this is run from
-# default run configuration (2026-11-03): no observation flags, failed EATs cost a cooldown
-# (trains reliably and its mean action also works; see docs/PORTING_NOTES.md)
-HIDE_FLAGS = ("can_eat", "in_reach")
-OBSERVE_WALL = False              # wall-contact flag in the observation
-EAT_COST = "attempt"
-EAT_COSTS = ("none", "attempt", "press")
-FOOD_REGROWTH_INTERVAL = 10.0     # s per regrowth tick (0.1 pellets/s; staying at target needs ~0.13-0.15/s)
-FOOD_PER_REGROWTH = 1             # pellets grown at each tick
-SENSING_RANGE = None              # arena units; None: the arena diagonal (sees everything)
-EPISODE_DURATION = 300.0          # s; long enough that the initial 20 pellets run out (~150 s) and regrowth matters
-REWARD_MODE = "drive"             # "drive": distance from the target; "range": time inside GLUCOSE_RANGE
-REWARD_MODES = ("drive", "range")
-
-
-def run_env_kwargs(hide=HIDE_FLAGS, eat_cost=EAT_COST, food_regrowth_interval=FOOD_REGROWTH_INTERVAL,
-                   episode_duration=EPISODE_DURATION, food_per_regrowth=FOOD_PER_REGROWTH,
-                   sensing_range=SENSING_RANGE, reward_mode=REWARD_MODE, glucose_range=GLUCOSE_RANGE,
-                   starvation_penalty=STARVATION_PENALTY, intake_amount=INTAKE_AMOUNT,
-                   glucose_start=GLUCOSE_START, observe_wall=OBSERVE_WALL):
-    """
-    The ZebrafishEnv kwargs of a run, with every observation flag, EAT rule, the food regrowth, the
-    episode length and the reward set explicitly (saved as env_kwargs.json). hide: observation flags to
-    leave out ("can_eat", "in_reach"); eat_cost: one of EAT_COSTS; food_regrowth_interval: s between
-    regrowth ticks (None or 0: off); episode_duration: s; food_per_regrowth: pellets grown at each tick;
-    sensing_range: arena units (None or 0: the arena diagonal, sees everything); reward_mode: one of
-    REWARD_MODES; glucose_range, starvation_penalty: the range reward's (low, high) and one-off penalty
-    (recorded only when reward_mode is "range"); intake_amount: glucose per pellet eaten;
-    glucose_start: (low, high) range the starting glucose is drawn from; observe_wall: whether the
-    wall-contact flag is observed.
-    """
-    if eat_cost not in EAT_COSTS:
-        raise ValueError(f"eat_cost must be one of {EAT_COSTS}, got {eat_cost!r}")
-    if reward_mode not in REWARD_MODES:
-        raise ValueError(f"reward_mode must be one of {REWARD_MODES}, got {reward_mode!r}")
-    reward = {"reward_mode": reward_mode}
-    if reward_mode == "range":
-        reward.update({"glucose_range": list(glucose_range), "starvation_penalty": starvation_penalty})
-    return {"observe_can_eat": "can_eat" not in hide, "observe_in_reach": "in_reach" not in hide,
-            "observe_wall": observe_wall,
-            "eat_attempt_resets_cooldown": eat_cost == "attempt",
-            "eat_press_resets_cooldown": eat_cost == "press",
-            "food_regrowth_interval": food_regrowth_interval or None,
-            "food_per_regrowth": food_per_regrowth,
-            "sensing_range": sensing_range or None,
-            "episode_duration": episode_duration, "intake_amount": intake_amount,
-            "glucose_start": list(glucose_start), **reward}
+SEED = 0                          # random baseline's seed
 
 
 def make_env(seed=None, **env_kwargs):
     """
     The env in physical action units, as the random baseline uses it.
-    env_kwargs (e.g. observe_in_reach=False) are passed on to ZebrafishEnv; glucose_start defaults to
-    GLUCOSE_START (runs saved before it was recorded).
+    env_kwargs (e.g. observe_in_reach=False, a config's env section) are passed on to ZebrafishEnv;
+    dt defaults to DT and glucose_start to GLUCOSE_START (runs saved before they were recorded).
     """
-    env_kwargs = {"glucose_start": GLUCOSE_START, **env_kwargs}
-    return ZebrafishEnv(dt=DT, seed=seed, **env_kwargs)
+    env_kwargs = {"dt": DT, "glucose_start": GLUCOSE_START, **env_kwargs}
+    return ZebrafishEnv(seed=seed, **env_kwargs)
 
 
 def make_ppo_env(seed=None, **env_kwargs):
@@ -139,14 +74,11 @@ def make_ppo_env(seed=None, **env_kwargs):
 
 def load_env_kwargs(name):
     """
-    The env_kwargs runs/NAME was trained with (env_kwargs.json); {} for runs saved before it existed,
-    which used the defaults. Pass them to make_ppo_env so the observation layout matches the model.
+    The env kwargs runs/NAME was trained with (its config.yaml env section, or env_kwargs.json for runs
+    saved before configs; {} for runs older than both, which used the defaults). Pass them to
+    make_ppo_env so the observation layout matches the model.
     """
-    path = os.path.join(RUNS_DIR, name, "env_kwargs.json")
-    if not os.path.exists(path):
-        return {}
-    with open(path) as f:
-        return json.load(f)
+    return load_run_config(name).env
 
 
 class HomeostasisCallback(BaseCallback):
@@ -185,7 +117,7 @@ class HomeostasisCallback(BaseCallback):
                 self.traces[i] = [] # after logging the finished episode in self.finished, we wipe clean for the next env
         return True
 
-    # runs after each rollout (N_STEPS per env): logs the summary of the episodes finished in that
+    # runs after each rollout (n_steps per env): logs the summary of the episodes finished in that
     # rollout, and re-saves every episode so far
     def _on_rollout_end(self):
         if not self.finished:   # no episode ended in this rollout: nothing to log
@@ -196,62 +128,50 @@ class HomeostasisCallback(BaseCallback):
         np.savez(self.save_path, **stack_episodes(self.episodes))
 
 
+def default_run_name(config_path, seed):
+    """runs/ directory name when --name is not given: the config's file name, plus _seedS for seeds other than 0."""
+    stem = Path(config_path).stem
+    return stem if seed == 0 else f"{stem}_seed{seed}"
+
+
 if __name__ == "__main__":
 
     # Reads command line options
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--timesteps", type=int, default=TOTAL_TIMESTEPS)
-    parser.add_argument("--name", default="ppo")
-    parser.add_argument("--hide", nargs="*", default=list(HIDE_FLAGS), choices=["can_eat", "in_reach"],
-                        help="observation flags to leave out (default: both; --hide alone observes both)")
-    parser.add_argument("--observe-wall", action="store_true",
-                        help="observe hit_wall, whether the last move pushed into a wall (default: off)")
-    parser.add_argument("--eat-cost", default=EAT_COST, choices=EAT_COSTS,
-                        help="what a failed EAT costs (default: attempt)")
-    parser.add_argument("--food-regrowth-interval", type=float, default=FOOD_REGROWTH_INTERVAL,
-                        help="s between regrowth ticks (default: 10; 0 = no regrowth)")
-    parser.add_argument("--food-per-regrowth", type=int, default=FOOD_PER_REGROWTH,
-                        help="pellets grown at each regrowth tick (default: 1)")
-    parser.add_argument("--episode-duration", type=float, default=EPISODE_DURATION,
-                        help="episode time limit in s (default: 300)")
-    parser.add_argument("--sensing-range", type=float, default=SENSING_RANGE,
-                        help="pellets farther than this are not sensed (default: arena diagonal; 0 = same)")
-    parser.add_argument("--reward", default=REWARD_MODE, choices=REWARD_MODES,
-                        help="drive: distance from the target (default); range: time inside --glucose-range")
-    parser.add_argument("--glucose-range", type=float, nargs=2, default=list(GLUCOSE_RANGE),
-                        metavar=("LOW", "HIGH"), help="homeostatic range for --reward range (default: 40 60)")
-    parser.add_argument("--starvation-penalty", type=float, default=STARVATION_PENALTY,
-                        help="one-off penalty on starving for --reward range (default: 100)")
-    parser.add_argument("--intake-amount", type=float, default=INTAKE_AMOUNT,
-                        help="glucose gained per pellet eaten (default: 10)")
-    parser.add_argument("--glucose-start", type=float, nargs=2, default=list(GLUCOSE_START),
-                        metavar=("LOW", "HIGH"), help="starting glucose range, sampled uniformly (default: 20 80)")
-    parser.add_argument("--seed", type=int, default=SEED,
-                        help="seed for the training envs and the PPO network (default: 0); evaluation seeds are fixed")
+    parser = argparse.ArgumentParser(description="Train PPO on ZebrafishEnv from a YAML config (configs/).")
+    parser.add_argument("--config", default=str(DEFAULT_CONFIG),
+                        help="config file, or its name in configs/ (default: configs/default.yaml)")
+    parser.add_argument("--name", help="run directory runs/NAME (default: the config's name, + _seedS if seed != 0)")
+    parser.add_argument("--seed", type=int, help="training seed; shortcut for --set run.seed=S")
+    parser.add_argument("--set", nargs="+", default=[], metavar="SECTION.KEY=VALUE", dest="overrides",
+                        help="override config values, parsed as YAML, e.g. env.sensing_range=15 ppo.net_arch=[256,256]")
     args = parser.parse_args()
-    run_dir = os.path.join(RUNS_DIR, args.name)
-    env_kwargs = run_env_kwargs(args.hide, args.eat_cost, args.food_regrowth_interval, args.episode_duration,
-                                args.food_per_regrowth, args.sensing_range, args.reward, args.glucose_range,
-                                args.starvation_penalty, args.intake_amount, args.glucose_start,
-                                args.observe_wall)
+    config_path = resolve_config_path(args.config)
+    overrides = args.overrides + ([f"run.seed={args.seed}"] if args.seed is not None else [])
+    config = load_config(config_path, overrides)
+    name = args.name or default_run_name(config_path, config.run.seed)
+    run_dir = os.path.join(RUNS_DIR, name)
     os.makedirs(run_dir, exist_ok=True)
-    with open(os.path.join(run_dir, "env_kwargs.json"), "w") as f:
-        json.dump(env_kwargs, f)
-    env_fn = functools.partial(make_env, **env_kwargs)
-    ppo_env_fn = functools.partial(make_ppo_env, **env_kwargs)
+    shown_path = config_path.relative_to(REPO_ROOT) if config_path.is_relative_to(REPO_ROOT) else config_path
+    command = f"--config {shown_path}" + (f" --set {' '.join(overrides)}" if overrides else "")
+    save_config(config, os.path.join(run_dir, "config.yaml"), header=f"train_ppo.py {command}")
+    print(f"run {name}: config saved to {os.path.join(run_dir, 'config.yaml')}")
 
-    vec_env = make_vec_env(ppo_env_fn, n_envs=N_ENVS, seed=args.seed) # creates N_ENVS copies of the env, each with a different seed
-    model = PPO("MlpPolicy", vec_env, n_steps=N_STEPS, batch_size=256, gamma=GAMMA, gae_lambda=0.95,
-                seed=args.seed, device="cpu", verbose=0)   # small MLPs: CPU is as fast as MPS for PPO
-    model.set_logger(configure(run_dir, ["stdout", "csv"]))
+    env_fn = functools.partial(make_env, **config.env)
+    ppo_env_fn = functools.partial(make_ppo_env, **config.env)
     probe = env_fn()
+    # creates n_envs copies of the env, each with a different seed
+    vec_env = make_vec_env(ppo_env_fn, n_envs=config.ppo.n_envs, seed=config.run.seed)
+    # small MLPs: CPU is as fast as MPS for PPO
+    model = PPO("MlpPolicy", vec_env, seed=config.run.seed, device="cpu", verbose=0,
+                **config.ppo.sb3_kwargs(probe.dt))
+    model.set_logger(configure(run_dir, ["stdout", "csv"]))
     # callback: runs at every env step and collects step info
     # keeps the metrics of every episode (saved to train_episodes.npz each rollout)
     # at the end of each rollout it logs the summarized episode_metrics of the episodes that finished
     callback = HomeostasisCallback(probe.dt, probe.glucose_target, probe.max_steps * probe.dt,
                                    probe.eat_cooldown, os.path.join(run_dir, "train_episodes.npz"),
                                    probe.glucose_range)
-    model.learn(args.timesteps, callback=callback) # does the whole training loop, until args.timesteps env steps have been collected
+    model.learn(config.run.timesteps, callback=callback) # does the whole training loop, until run.timesteps env steps have been collected
     model.save(os.path.join(run_dir, "model"))
 
     evals = {

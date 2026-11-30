@@ -3,7 +3,7 @@
 Status, decisions and next steps for porting embodied_organs' `GridWorld` to a continuous
 environment. Update this file whenever a step is completed or a decision is made.
 
-_Last updated: 2026-11-20_
+_Last updated: 2026-11-30_
 
 ## Status
 
@@ -39,6 +39,8 @@ _Last updated: 2026-11-20_
 | Wall-contact observation (2026-11-20) | Done, first run | `ZebrafishEnv(observe_wall=True)` appends `hit_wall` (last move pushed into a wall) to the internal state; `train_ppo.py --observe-wall` (default off, always saved in `env_kwargs.json`); `probe_observations(hit_wall=)`; tests in `test_env.py`, `test_train_ppo.py`, `test_probe.py`; design decisions entry. Run `sense15_range_intake10_regrow10_start0_100_wall` (as `sense15_range_intake10_regrow10_start0_100` + `--observe-wall`, seed 0, 1.5M steps): det. eval starved 4/30 vs 22/30, 37 eaten vs 14, in range 132 s vs 64 s, glucose mean 36 vs 20, move 0.51 vs 0.16. Blind probe: no contact = cruise straight (move 0.5-1.2 rising with glucose, turn ~0); contact = stop and turn hard right (move ~0, turn -1.05). Training curves separate from ~0.4M steps. One seed each. `figures/compare_sense15_wall_eval.png`, `compare_sense15_wall.png`. Run `sense141_range_intake10_regrow10_start0_100_wall` (seed 0): learns (starved 1/30, 46 eaten, in range 257 s, glucose mean 46), like no-wall seed 2 (1/30, 38, 281 s, 49); no-wall seeds 0 and 1 never learned to eat. Not evidence that the flag helps with full vision: no-wall succeeds on 1 of 3 seeds, and the wall run's seed 0 is not paired with no-wall seed 0 (the extra input changes the network's initialization). `figures/compare_sense141_wall_eval.png`, `compare_sense141_wall.png` |
 | 5 seeds per wall condition (2026-11-20) | Done | runs `sense{141,15}_range_intake10_regrow10_start0_100_wall_seed{1..4}` (seed 0 = the existing `_wall` runs; identical `env_kwargs.json`, 1.5M steps). Det. eval per seed, sensing 141: starved 0.03 / 0.03 / 0.10 / **1.00** / 0.03, in range 257 / 270 / 256 / 9 / 263 s; seed 3 never ate in training (starved 1.00 throughout). Sensing 15: starved 0.13 / 0.50 / 0.13 / **0.97** / 0.20, in range 132 / 99 / 160 / 7 / 82 s; seed 3 did learn in training (sampled actions, last 0.5M steps: 38 eaten, starved 0.30), so its eval failure is the mean-action artifact again. Mean ± SE across seeds (n = 5): in range 211 ± 51 vs 96 ± 26 s, starved 0.24 ± 0.19 vs 0.39 ± 0.16. Full vision: 4/5 seeds learn and those are better than any sensing-15 seed. With the wall flag, sensing 141 succeeds on 4/5 seeds, vs 1/3 without (no-wall seeds 0-2), which is suggestive but not paired. `figures/compare_wall_5seeds_eval.png`. `compare_eval.py` now treats the seed as the unit (2026-11-20): per-seed means as open markers, black marker = mean ± SE across seeds (single runs keep SE over episodes). `compare_training.py` takes at most 4 runs, so it cannot overlay 5 seeds yet; per-seed learning-curve aggregation is the open step |
 | **3d.2c Planning horizon vs food depletion** | **Next** | `training/train_ppo.py` (`HORIZON`) |
+| MLP size as a run setting (2026-11-30) | Built, not yet run | `ppo.net_arch` / `ppo.critic_net_arch` in the YAML config (see next row; was briefly `--net-arch` / `--critic-net-arch` flags, never used for a run). For experiments with bigger actor/critic MLPs |
+| YAML run configs replace the training flags (2026-11-30) | Done | `training/config.py`, `configs/default.yaml`, `configs/sense15_range_intake10_regrow10_start0_100_wall.yaml` (example: reproduces that run's `env_kwargs.json`), `train_ppo.py --config / --name / --seed / --set`, `tests/test_config.py`; `viz/plot_training.py` and `compare_training.py` read each run's rollout size from its config; `pyyaml` added to `environment.yml`. Default config checked bit-identical to the old script (16k-step run: same weights and eval). Decision below |
 
 136 tests pass (`pytest -q`). Paths are relative to the repo root; files were moved into packages on
 2026-10-26 (layout and commands in `CLAUDE.md`). The reorganization is committed; the per-episode metrics work (2026-10-27) is not committed yet.
@@ -631,7 +633,8 @@ reporting `1 - d / range` of the nearest pellet in range (`EFishAgent._update_se
   flatten near-starvation rewards.
 - **First-order movement** (commands set velocities directly), turn-then-move within a step (as in
   wef). Walls clip each axis (agent slides). Second-order dynamics (momentum, drag) not ported yet.
-- **Training setup** (`training/train_ppo.py`, SB3 PPO, MlpPolicy defaults: separate 64x64 tanh actor/critic):
+- **Training setup** (`training/train_ppo.py`, SB3 PPO, MlpPolicy: separate tanh actor/critic, 64x64 each by default;
+  `ppo.net_arch` / `ppo.critic_net_arch` in the config change the widths):
   - **gamma = exp(-dt / tau), tau = 30 s** (~0.9967 at dt = 0.1), so the planning horizon is in
     seconds; SB3's default 0.99 is a 10 s horizon at dt = 0.1, shorter than the glucose half-life.
   - **Actions rescaled to [-1, 1]** with `RescaleAction` in `make_ppo_env`, used for both training and
@@ -642,6 +645,24 @@ reporting `1 - d / range` of the nearest pellet in range (`EFishAgent._update_se
   - **No VecNormalize:** observations are already in [-1, 1] and the reward is scaled in the env.
   - 8 envs x `n_steps` 1024 = 8192 transitions per update, minibatch 256, 10 epochs, lambda 0.95,
     CPU (small MLPs). Evaluation seeds start at 10000, which training never uses.
+- **YAML run configs instead of command-line flags** (2026-11-30, `training/config.py`, `configs/`). Reason:
+  each new setting needed a flag, a constant, a `run_env_kwargs` argument and a docstring line, and only env
+  settings were recorded (PPO settings such as `n_steps` were not). Now:
+  - Sections `env` (ZebrafishEnv kwargs passed straight through, so a new env argument needs no training
+    code; checked against the signature so a typo fails), `ppo` (`PPOConfig`: SB3 hyperparameters, `horizon`
+    in seconds for gamma, MLP widths) and `run` (`timesteps`, `seed`). `dt` is in `env`; gamma is computed
+    from it, so it stays dt-independent.
+  - Every file is layered on `configs/default.yaml` (or a `base:` file), so experiment files list only what
+    they change; `--set section.key=value` for one-offs, `--seed` for seeds of one config (run name gets
+    `_seedS`, matching the existing seed runs).
+  - The env section uses ZebrafishEnv's names directly (`observe_can_eat: false`, two cooldown booleans)
+    instead of the flags' `--hide` / `--eat-cost` translation layer.
+  - Each run saves its resolved config to `runs/NAME/config.yaml` (with the command as a comment), replacing
+    `env_kwargs.json`. `load_run_config` falls back to `env_kwargs.json` and to `PPOConfig` / `RunConfig`
+    defaults, which are therefore frozen at the pre-config values (8 envs x 1024 steps etc.); current
+    defaults are changed in `default.yaml`.
+  - Plain YAML, not Hydra: Hydra changes the working directory and output layout and adds more than one
+    script needs. A custom loader reads `1e6` / `3e-4` as numbers (PyYAML alone reads them as strings).
 - **Package layout** (2026-10-26): `zfo/` (env, pure modules, scripted baselines in `policies.py`),
   `training/` (`train_ppo.py`, `metrics.py`), `viz/` (visual checks, shared `style.py`), `tests/`.
   Dependencies point one way (`training`, `viz` -> `zfo`), so the env can be used without SB3 or

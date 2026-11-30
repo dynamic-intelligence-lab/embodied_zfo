@@ -24,7 +24,7 @@ import os
 import matplotlib.pyplot as plt
 from matplotlib.ticker import FuncFormatter
 
-from training.train_ppo import N_ENVS
+from training.config import load_run_config
 from viz.plot_training import STEPS_PER_ROLLOUT, load_train_episodes, plot_learning_curve
 from viz.style import FIGURES_DIR, RUN_COLORS, TEXT_MUTED
 
@@ -49,12 +49,16 @@ def set_y_scale(ax, yscale):
         ax.yaxis.set_minor_formatter(plain)
 
 
-def plot_comparison(runs, metrics, zoom=None):
+def plot_comparison(runs, metrics, zoom=None, ppo=None):
     """
     Figure comparing runs = {label: train episodes (load_train_episodes)}, one column per metrics entry:
     one row for the whole run, plus (zoom = env steps) one for the first zoom steps with the rollout
-    boundaries. Colors follow RUN_COLORS in order.
+    boundaries. Colors follow RUN_COLORS in order. ppo = {label: PPOConfig} sets each run's rollout size
+    (default: 8 envs x 1024 steps, as before configs).
     """
+    rollout_steps = {label: STEPS_PER_ROLLOUT if ppo is None else ppo[label].n_envs * ppo[label].n_steps
+                     for label in runs}
+    n_envs = sorted({8} if ppo is None else {config.n_envs for config in ppo.values()})
     if len(runs) > len(RUN_COLORS):
         raise ValueError(f"at most {len(RUN_COLORS)} runs per figure, got {len(runs)}")
     rows = [None] if zoom is None else [None, zoom]
@@ -65,14 +69,16 @@ def plot_comparison(runs, metrics, zoom=None):
             for color, (label, episodes) in zip(RUN_COLORS, runs.items()):
                 if key not in episodes:   # run saved before this metric existed
                     continue
-                plot_learning_curve(axes[row, col], episodes, key, ylabel, xmax=xmax, color=color,
-                                    label=label, dots=False)
+                plot_learning_curve(axes[row, col], episodes, key, ylabel, rollout_steps[label], xmax=xmax,
+                                    color=color, label=label, dots=False)
             set_y_scale(axes[row, col], yscale)
     axes[0, 0].legend(frameon=False, fontsize=9)
     if zoom is not None:
+        sizes = " / ".join(f"{steps:,}" for steps in sorted(set(rollout_steps.values())))
         axes[1, 0].set_title(f"first {zoom:,} steps; vertical lines = rollout boundaries "
-                             f"({STEPS_PER_ROLLOUT:,} steps each)", fontsize=9, loc="left", color=TEXT_MUTED)
-    fig.suptitle(f"{N_ENVS} envs per run; line = mean per rollout, band = ±1 standard error")
+                             f"({sizes} steps each)", fontsize=9, loc="left", color=TEXT_MUTED)
+    envs = " / ".join(str(n) for n in n_envs)
+    fig.suptitle(f"{envs} envs per run; line = mean per rollout, band = ±1 standard error")
     fig.tight_layout()
     return fig
 
@@ -90,9 +96,10 @@ if __name__ == "__main__":
         parser.error("--labels needs one label per --names entry")
 
     runs = {label: load_train_episodes(name) for label, name in zip(labels, args.names)}
+    ppo = {label: load_run_config(name).ppo for label, name in zip(labels, args.names)}
     os.makedirs(FIGURES_DIR, exist_ok=True)
-    for suffix, fig in [("", plot_comparison(runs, OUTCOME_METRICS, args.zoom or None)),
-                        ("_eat", plot_comparison(runs, EAT_METRICS))]:
+    for suffix, fig in [("", plot_comparison(runs, OUTCOME_METRICS, args.zoom or None, ppo)),
+                        ("_eat", plot_comparison(runs, EAT_METRICS, ppo=ppo))]:
         path = FIGURES_DIR / f"compare_{args.out}{suffix}.png"
         fig.savefig(path, dpi=150)
         print(f"saved {path}")

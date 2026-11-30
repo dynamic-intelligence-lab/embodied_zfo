@@ -23,13 +23,15 @@ so `import zfo` works from any directory and scripts can be run by path.
 | `zfo/arena.py` | `Arena`: walls, food as an `(N, 2)` array, `spawn_food`, `sample_food_positions`, `regrow_food` (`food_per_regrowth` pellets, default 1, every `food_regrowth_interval` s up to `max_food`; off by default), `remove_food`, `draw` |
 | `zfo/env.py` | `ZebrafishEnv(gymnasium.Env)` (also `from zfo import ZebrafishEnv`): combines the modules above; step order is eat -> move -> regrow -> glucose -> reward -> end; `reward_mode` `"drive"` (default) or `"range"` |
 | `zfo/policies.py` | Scripted policies as `policy(env, obs)`: `forage_action` (reads env state; drives the `viz/animate_env.py` demo, no longer a training baseline), `random_policy` (lower bound in the training table) |
-| `training/train_ppo.py` | SB3 PPO training: config, `make_env` / `make_ppo_env` (RescaleAction to [-1, 1]; take env kwargs), `load_env_kwargs`, `HomeostasisCallback`; writes `runs/NAME/` (gitignored) |
+| `training/train_ppo.py` | SB3 PPO training from a YAML config: `make_env` / `make_ppo_env` (RescaleAction to [-1, 1]; take env kwargs), `load_env_kwargs`, `HomeostasisCallback`; writes `runs/NAME/` (gitignored) |
+| `training/config.py` | Training configs: `TrainConfig` (`env` = ZebrafishEnv kwargs, `ppo` = `PPOConfig`, `run` = `RunConfig`), `load_config` (file layered on `configs/default.yaml` or its `base:`, then `section.key=value` overrides; unknown keys fail), `save_config`, `load_run_config` (a run's `config.yaml`, or `env_kwargs.json` + pre-config defaults for older runs), `RUNS_DIR` |
+| `configs/*.yaml` | Run configs: `default.yaml` (every default, commented) and experiment files listing only what they change |
 | `training/metrics.py` | `episode_metrics`, `evaluate` (per-episode metrics on the same seeded episodes for every policy), `stack_episodes`, `summarize` (means for the table and logs only; analysis uses the saved per-episode arrays), `POOLED_RATIOS`, `ppo_policy`, `print_comparison` |
 | `training/probe.py` | Policy probing: `probe_observations` (hand-built observations, one feature swept), `policy_gaussian` (actor mean and std in physical action units, unclipped), `eat_probability` |
 | `viz/style.py` | Shared palette, `style_trace`, `FIGURES_DIR` (repo-root `figures/`, gitignored) |
 | `viz/plot_*.py`, `viz/animate_*.py`, `viz/compare_steering.py` | Visual checks. `animate_ppo.py` replays a trained model on an evaluation episode; `plot_training.py --name NAME` draws learning curves from `train_episodes.npz` (one row: survival, starved, eaten, and `in_range_time` (s) for runs that saved it; per-rollout mean ± standard error, x = env steps over all envs); `compare_training.py --names A B ... [--labels ...] --out OUT` overlays up to 4 runs in `compare_OUT.png` (survival, starved, eaten, time in glucose range; whole run, plus a zoomed row of the first N steps with rollout boundaries if `--zoom N`) and `compare_OUT_eat.png` (EAT attempt rate, strike rate, strike miss; `_homeostasis` in figures made before 2026-11-05); `compare_eval.py --names A B ... [--labels ...] --out OUT` compares final models on their `eval.npz` episodes in `compare_OUT_eval.png` (per-episode dots, random policy mean; any number of runs; runs with the same label are seeds of one setting: open markers are per-seed means and the black marker is mean ± SE across seeds (a single run: SE over episodes); `\n` in a label breaks the line) |
 | `notebooks/*.ipynb` | Analysis notebooks (`ppo_analysis.ipynb`: evaluation episodes, replay video saved to `figures/` (not embedded), policy probing). Thin: they import from `training/` and `viz/`, so reusable code goes in those packages, not in cells |
-| `tests/test_*.py` | pytest suites, one per `zfo` module, plus `test_metrics.py`, `test_train_ppo.py` and `test_probe.py` for `training/` |
+| `tests/test_*.py` | pytest suites, one per `zfo` module, plus `test_metrics.py`, `test_config.py`, `test_train_ppo.py` and `test_probe.py` for `training/` |
 
 ## Conventions
 
@@ -61,11 +63,17 @@ so `import zfo` works from any directory and scripts can be run by path.
 - Tests: `conda run -n embodied_zfo python -m pytest -q` (all should pass before committing).
 - Visual checks: `conda run -n embodied_zfo python viz/animate_env.py` (and the other `viz/` scripts);
   outputs go to the repo-root `figures/` from any working directory.
-- Training: `conda run -n embodied_zfo python training/train_ppo.py [--timesteps N] [--name NAME] [--hide [can_eat] [in_reach]] [--eat-cost none|attempt|press] [--food-regrowth-interval S] [--food-per-regrowth N] [--episode-duration S] [--sensing-range R] [--reward drive|range] [--glucose-range LOW HIGH] [--starvation-penalty P] [--intake-amount G] [--glucose-start LOW HIGH] [--observe-wall] [--seed S]` (~3 min for
-  the default 1M steps). **Defaults (2026-11-03): both flags hidden, attempt cost, a pellet regrown every 10 s, 300 s episodes, drive reward** (`HIDE_FLAGS`, `EAT_COST`, `FOOD_REGROWTH_INTERVAL`, `EPISODE_DURATION` in
-  `train_ppo.py`; `--hide` with no flags observes both). `--observe-wall` adds the wall-contact flag `hit_wall` (off by default). `ZebrafishEnv`'s own defaults stay all-observed (but no wall flag) / no cost / no regrowth / 120 s,
-  so older runs whose `env_kwargs.json` is `{}` replay unchanged; new runs save every setting explicitly
-  (`run_env_kwargs`). Writes `runs/NAME/model.zip`, `env_kwargs.json` (read back by `load_env_kwargs`, so replay and probes rebuild the same observation), `progress.csv`, `train_episodes.npz` (every training episode's metrics, with timestep and env) and `eval.npz` (per-episode evaluation metrics), then prints the random /
+- Training: `conda run -n embodied_zfo python training/train_ppo.py [--config CONFIG] [--name NAME] [--seed S] [--set SECTION.KEY=VALUE ...]` (~3 min for
+  the default 1M steps). **Every setting is in a YAML config, not a flag:** `configs/default.yaml` holds the defaults (2026-11-03: both flags hidden,
+  attempt cost, a pellet regrown every 10 s, 300 s episodes, drive reward; 64x64 actor and critic), and an experiment file in `configs/` lists only what
+  it changes (`base: OTHER.yaml` to layer on another config). `--config` takes a path or a name in `configs/`; `--name` defaults to the config's name
+  (+ `_seedS` if the seed is not 0); `--set` overrides values for one run (parsed as YAML, e.g. `--set env.sensing_range=15 ppo.net_arch=[256,256]`).
+  **New settings:** a ZebrafishEnv argument needs no code (add it under `env:`; give it a value in `default.yaml` if training should differ from the env
+  default); a PPO or run setting is a field in `PPOConfig` / `RunConfig` (`training/config.py`; their defaults are the pre-config values, keep them) plus
+  a line in `default.yaml`. `ZebrafishEnv`'s own defaults stay all-observed (but no wall flag) / no cost / no regrowth / 120 s, so older runs whose
+  `env_kwargs.json` is `{}` replay unchanged. Writes `runs/NAME/model.zip`, `config.yaml` (the resolved config; read back by `load_run_config` /
+  `load_env_kwargs`, so replay, probes and plots rebuild the same observation and rollout size; runs before 2026-11-30 have `env_kwargs.json` instead),
+  `progress.csv`, `train_episodes.npz` (every training episode's metrics, with timestep and env) and `eval.npz` (per-episode evaluation metrics), then prints the random /
   PPO table). SB3 prints a table every update, so redirect stdout to a log file.
   Replay a trained agent: `conda run -n embodied_zfo python viz/animate_ppo.py --name NAME [--seed S] [--sampled]` (`--sampled`: actions drawn from the policy's Gaussian, as in training; needed when the mean action misrepresents the policy).
 - Notebooks: open `notebooks/*.ipynb` with the `embodied_zfo` kernel (VS Code, or

@@ -6,6 +6,7 @@ dependencies:
   - numpy
   - matplotlib
   - pandas            # reading runs/*/progress.csv
+  - pyyaml            # training configs (configs/*.yaml)
   - pytest
   - ffmpeg
   - gymnasium

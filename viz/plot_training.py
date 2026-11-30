@@ -6,7 +6,7 @@ One row over the whole run, laid out like viz/compare_training.py (before 2026-1
 zoomed on the first 100k steps; compare_training.py --names NAME keeps that zoom).
 
 The x-axis is training experience: total env steps over all parallel envs when an episode ended. With
-N_ENVS envs the episodes do not form one sequence, but every rollout (N_STEPS per env) is collected with
+n_envs envs the episodes do not form one sequence, but every rollout (n_steps per env) is collected with
 one fixed policy, so episodes ending in the same rollout are samples of the same policy version and are
 grouped by rollout. An episode (episode_duration / dt steps) can span a policy update, so the curve is
 blurred over about one update.
@@ -20,10 +20,12 @@ import os
 import matplotlib.pyplot as plt
 import numpy as np
 
-from training.train_ppo import N_ENVS, N_STEPS, RUNS_DIR
+from training.config import PPOConfig, load_run_config
+from training.train_ppo import RUNS_DIR
 from viz.style import AGENT, FIGURES_DIR, GRID, SURFACE, TEXT_MUTED
 
-STEPS_PER_ROLLOUT = N_ENVS * N_STEPS   # env steps per PPO update, over all envs
+# env steps per PPO update, over all envs, of runs saved before config.yaml (8 envs x 1024 steps)
+STEPS_PER_ROLLOUT = PPOConfig().n_envs * PPOConfig().n_steps
 
 
 def load_train_episodes(name):
@@ -101,9 +103,10 @@ if __name__ == "__main__":
     if "in_range_time" in episodes:         # older runs did not save it
         panels.append(("in_range_time", "time in glucose range (s)"))
     fig, axes = plt.subplots(1, len(panels), figsize=(5 * len(panels), 3.75))
+    ppo = load_run_config(args.name).ppo   # rollout size: n_envs * n_steps
     for ax, (key, ylabel) in zip(axes, panels):
-        plot_learning_curve(ax, episodes, key, ylabel)
-    fig.suptitle(f"run {args.name}: {len(episodes['time'])} training episodes, {N_ENVS} envs; "
+        plot_learning_curve(ax, episodes, key, ylabel, ppo.n_envs * ppo.n_steps)
+    fig.suptitle(f"run {args.name}: {len(episodes['time'])} training episodes, {ppo.n_envs} envs; "
                  f"line = mean per rollout, band = ±1 standard error")
     fig.tight_layout()
     os.makedirs(FIGURES_DIR, exist_ok=True)
