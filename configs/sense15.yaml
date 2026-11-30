@@ -1,0 +1,2 @@
+env:
+  sensing_range: 15.0                  # arena units; pellets farther away are not sensed (null: sees everything)
