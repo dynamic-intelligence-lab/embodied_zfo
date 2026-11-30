@@ -27,17 +27,15 @@ def test_ppo_reward_is_scaled_drive_reward():
         assert np.allclose(rewards, expected)
 
 
-def test_default_config_hides_flags_with_attempt_cost():
+def test_default_config_builds_the_env_it_describes():
     env_kwargs = load_config().env
-    assert env_kwargs == {"dt": 0.1, "episode_duration": 300.0, "glucose_start": [20.0, 80.0],
-                          "intake_amount": 10.0, "food_regrowth_interval": 10.0, "food_per_regrowth": 1,
-                          "sensing_range": None, "observe_can_eat": False, "observe_in_reach": False,
-                          "observe_wall": False, "eat_attempt_resets_cooldown": True,
-                          "eat_press_resets_cooldown": False, "reward_mode": "drive",
-                          "glucose_range": [40.0, 60.0], "starvation_penalty": 100.0}
     env = make_ppo_env(**env_kwargs)
-    assert env.observation_space.shape == (4,)      # glucose, proximity, cos, sin
-    assert env.unwrapped.max_steps == round(300.0 / env.unwrapped.dt)
+    flags = [env_kwargs.get(key, default) for key, default in
+             [("observe_can_eat", True), ("observe_wall", False), ("observe_in_reach", True)]]
+    # glucose, the observed flags, then proximity, cos, sin (+ in_reach) of the nearest pellet
+    assert env.observation_space.shape == (1 + flags[0] + flags[1] + 3 + flags[2],)
+    assert env.unwrapped.max_steps == round(env_kwargs["episode_duration"] / env_kwargs["dt"])
+    assert env.unwrapped.arena.shape == env_kwargs.get("arena_shape", "rectangle")
 
 
 def test_config_env_settings_reach_the_env():

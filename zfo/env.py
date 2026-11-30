@@ -47,6 +47,8 @@ EAT_THRESHOLD = 0.5   # eat_cmd above this counts as choosing EAT
 class ZebrafishEnv(gym.Env):
     """
     Action: Box([0, -1, 0], [1, 1, 1]) = (move_cmd, turn_cmd, eat_cmd); out-of-range values are clipped.
+    Arena: arena_shape "rectangle" (default, arena_size = (width, height)) or "circle" (the disc inscribed
+    in arena_size, which must be square: diameter = arena_size[0]); see Arena.
     Observation: internal state [glucose / glucose_max, can_eat], where can_eat = 1 once the eating
     cooldown has passed, followed by what the agent senses (obs_mode):
      - "nearest":  for each of the n_nearest nearest pellets within sensing_range,
@@ -76,7 +78,7 @@ class ZebrafishEnv(gym.Env):
 
     metadata = {"render_modes": []}
 
-    def __init__(self, arena_size=(100.0, 100.0), n_food=20, food_min_distance=10.0,
+    def __init__(self, arena_size=(100.0, 100.0), arena_shape="rectangle", n_food=20, food_min_distance=10.0,
                  food_regrowth_interval=None, food_per_regrowth=1, max_food=None, dt=0.1, episode_duration=120.0,
                  max_speed=10.0, max_turn_rate=math.pi, body_radius=1.0, start_margin=5.0,
                  eat_radius=2.0, mouth_angle=math.radians(90), eat_cooldown=EAT_COOLDOWN,
@@ -93,7 +95,7 @@ class ZebrafishEnv(gym.Env):
         super().__init__()
         self.arena = Arena(size=arena_size, n_food=n_food, food_min_distance=food_min_distance,
                            food_regrowth_interval=food_regrowth_interval, food_per_regrowth=food_per_regrowth,
-                           max_food=max_food, seed=seed)
+                           max_food=max_food, shape=arena_shape, seed=seed)
 
         # time
         self.dt = dt                                        # s per step
@@ -151,7 +153,7 @@ class ZebrafishEnv(gym.Env):
             raise ValueError(f"obs_mode must be 'nearest' or 'internal', got {obs_mode!r}")
         self.obs_mode = obs_mode
         self.n_nearest = n_nearest                          # pellets sensed (k)
-        self.sensing_range = (math.hypot(*self.arena.size)  # default: the arena diagonal, i.e. sees everything
+        self.sensing_range = (self.arena.max_distance       # default: the arena diagonal (circle: diameter), sees everything
                               if sensing_range is None else sensing_range)
         self.observe_can_eat = observe_can_eat              # False: cooldown flag left out of the observation
         self.observe_in_reach = observe_in_reach            # False: in_reach column left out of the food rows
@@ -204,7 +206,7 @@ class ZebrafishEnv(gym.Env):
         # 2. move
         self.position, self.heading, hit_wall = step_pose(
             self.position, self.heading, move_cmd, turn_cmd, self.max_speed, self.max_turn_rate, self.dt,
-            self.arena.size, self.body_radius)
+            self.arena.size, self.body_radius, self.arena.shape)
         self.heading = float(self.heading)
         self.hit_wall = hit_wall                            # observed on the next step (observe_wall)
 

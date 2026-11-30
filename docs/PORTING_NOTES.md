@@ -41,6 +41,7 @@ _Last updated: 2026-11-30_
 | **3d.2c Planning horizon vs food depletion** | **Next** | `training/train_ppo.py` (`HORIZON`) |
 | MLP size as a run setting (2026-11-30) | Built, not yet run | `ppo.net_arch` / `ppo.critic_net_arch` in the YAML config (see next row; was briefly `--net-arch` / `--critic-net-arch` flags, never used for a run). For experiments with bigger actor/critic MLPs |
 | YAML run configs replace the training flags (2026-11-30) | Done | `training/config.py`, `configs/default.yaml`, `configs/sense15_range_intake10_regrow10_start0_100_wall.yaml` (example: reproduces that run's `env_kwargs.json`), `train_ppo.py --config / --name / --seed / --set`, `tests/test_config.py`; `viz/plot_training.py` and `compare_training.py` read each run's rollout size from its config; `pyyaml` added to `environment.yml`. Default config checked bit-identical to the old script (16k-step run: same weights and eval). Decision below |
+| Circular arena (2026-11-30) | Built, default for new runs, not yet trained | `ZebrafishEnv(arena_shape="circle")` / `Arena(shape=)`, `movement.enforce_bounds(..., shape)` / `step_pose(..., shape)`, `Arena.random_position` (uniform over the disc), `Arena.max_distance` (default `sensing_range`), `Arena.outline` (drawing, replay's sensing-disc clip); `configs/default.yaml` sets `arena_shape: circle`; tests in `test_movement.py`, `test_arena.py`, `test_env.py`. Decision below |
 
 136 tests pass (`pytest -q`). Paths are relative to the repo root; files were moved into packages on
 2026-10-26 (layout and commands in `CLAUDE.md`). The reorganization is committed; the per-episode metrics work (2026-10-27) is not committed yet.
@@ -663,6 +664,21 @@ reporting `1 - d / range` of the nearest pellet in range (`EFishAgent._update_se
     defaults are changed in `default.yaml`.
   - Plain YAML, not Hydra: Hydra changes the working directory and output layout and adds more than one
     script needs. A custom loader reads `1e6` / `3e-4` as numbers (PyYAML alone reads them as strings).
+- **Circular arena** (2026-11-30, `arena_shape="circle"`; `ZebrafishEnv`'s default stays `"rectangle"` so older
+  runs replay unchanged; new runs get it from `configs/default.yaml`). Reason: user request (a round tank, no
+  corners to get stuck in).
+  - The circle is the disc **inscribed in `arena_size`** (center (50, 50), radius 50 for the default 100 x 100),
+    so coordinates, drawing and `arena_size` keep their meaning; a circle needs a square size. Its area is
+    pi/4 of the square (7854 vs 10000), so 20 pellets are ~27% denser; `arena_size: [112.8, 112.8]` gives the
+    square's area if the comparison with rectangle runs needs equal density.
+  - **Wall:** a position past radius - body_radius is pulled radially back onto it; this keeps the
+    tangential part of the move, so the agent slides around the wall as it slides along a straight one.
+    `hit_wall` is set the same way (position changed by the wall).
+  - **Placement:** agent start and food are uniform over the disc shrunk by the margin (radius sqrt(u)).
+    The rectangle draws x then y as before, so rectangle episodes are unchanged.
+  - **Default `sensing_range`** = the arena's largest distance (`Arena.max_distance`): the diameter (100) for
+    the circle, the diagonal (141) for the rectangle. Proximity = 1 - d / range, so with full vision the same
+    pellet distance gives a different proximity in the two shapes.
 - **Package layout** (2026-10-26): `zfo/` (env, pure modules, scripted baselines in `policies.py`),
   `training/` (`train_ppo.py`, `metrics.py`), `viz/` (visual checks, shared `style.py`), `tests/`.
   Dependencies point one way (`training`, `viz` -> `zfo`), so the env can be used without SB3 or

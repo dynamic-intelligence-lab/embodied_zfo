@@ -2,13 +2,14 @@
 Tests for training/config.py (YAML training configs). Run with: pytest tests/test_config.py
 """
 
+import dataclasses
 import json
 import math
 
 import pytest
 from stable_baselines3 import PPO
 
-from training.config import (CONFIGS_DIR, PPOConfig, RunConfig, apply_overrides, config_from_dict, load_config,
+from training.config import (CONFIGS_DIR, DEFAULT_CONFIG, PPOConfig, RunConfig, apply_overrides, config_from_dict, load_config,
                              load_run_config, merge, parse_yaml, save_config)
 from training.train_ppo import make_ppo_env
 
@@ -19,12 +20,19 @@ def write(path, text):
     return path
 
 
-def test_default_config_matches_pre_config_settings():
-    # configs/default.yaml reproduces what train_ppo.py used before configs (2026-11-30)
-    config = load_config()
-    assert config.ppo == PPOConfig() and config.run == RunConfig()
-    assert config.ppo.policy_kwargs() == {"net_arch": {"pi": [64, 64], "vf": [64, 64]}}   # SB3's default
-    assert config.ppo.gamma(0.1) == pytest.approx(math.exp(-0.1 / 30.0))
+def test_default_config_lists_every_ppo_and_run_setting():
+    # configs/default.yaml states every PPO and run setting, so editing it is the one place to change them
+    raw = parse_yaml(DEFAULT_CONFIG.read_text())
+    assert set(raw["ppo"]) == {f.name for f in dataclasses.fields(PPOConfig)}
+    assert set(raw["run"]) == {f.name for f in dataclasses.fields(RunConfig)}
+
+
+def test_pre_config_defaults_are_frozen():
+    # runs saved before configs (2026-11-30) are rebuilt from these: 64x64 MLPs, 8 x 1024 steps per update
+    ppo = PPOConfig()
+    assert ppo.policy_kwargs() == {"net_arch": {"pi": [64, 64], "vf": [64, 64]}}   # SB3's default
+    assert (ppo.n_envs, ppo.n_steps, ppo.batch_size, ppo.horizon) == (8, 1024, 256, 30.0)
+    assert ppo.gamma(0.1) == pytest.approx(math.exp(-0.1 / 30.0))
 
 
 def test_experiment_is_layered_on_default(tmp_path):

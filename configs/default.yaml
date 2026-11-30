@@ -6,8 +6,11 @@
 # (n_food, eat_radius, glucose_half_life, ...) can be added; ones not listed use ZebrafishEnv's defaults.
 env:
   dt: 0.1                              # s per step
+  arena_shape: circle                  # "circle" (2026-11-30): disc inscribed in arena_size; "rectangle": the whole box
+  arena_size: [100.0, 100.0]           # arena units; a circle needs a square size (diameter 100, radius 50)
   episode_duration: 300.0              # s; long enough that the initial 20 pellets run out (~150 s) and regrowth matters
   glucose_start: [0.0, 100.0]          # starting glucose drawn uniformly from [low, high] at every reset
+  n_food: 15                           # number of food pellets in the arena at any time 
   intake_amount: 10.0                  # glucose gained per pellet eaten
   # food regrowth: food_per_regrowth pellets every food_regrowth_interval s, while fewer than n_food (null: off)
   food_regrowth_interval: 10.0         # 0.1 pellets/s; staying at target needs ~0.13-0.15/s

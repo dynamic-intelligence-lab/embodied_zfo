@@ -338,3 +338,19 @@ def test_time_limit_truncates():
         assert not env.step(IDLE)[3]
     _, _, terminated, truncated, info = env.step(IDLE)
     assert truncated and not terminated and info["end_reason"] == "time limit"
+
+
+def test_circle_arena_keeps_the_agent_inside_and_flags_the_wall():
+    env = ZebrafishEnv(arena_shape="circle", observe_can_eat=False, observe_wall=True, seed=0)
+    check_env(env, skip_render_check=True)
+    env.reset(seed=1)
+    assert env.sensing_range == 100.0                          # default: the diameter
+    center, hits = np.array([50.0, 50.0]), []
+    for _ in range(600):                                       # swim straight: it reaches the wall and slides
+        obs, _, terminated, truncated, info = env.step([1.0, 0.0, 0.0])
+        assert np.linalg.norm(info["position"] - center) <= 50.0 - env.body_radius + 1e-9
+        hits.append(info["hit_wall"])
+        assert obs[1] == float(info["hit_wall"])               # [glucose, hit_wall, food...]
+        if terminated or truncated:
+            break
+    assert any(hits)

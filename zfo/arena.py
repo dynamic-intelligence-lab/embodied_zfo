@@ -1,15 +1,15 @@
 """
 Continuous 2D arena: the space the agent moves in, and the food in it.
 
-Simplified port of wef's Arena (arena.py): a fixed-size rectangle with walls and uniformly
-placed food pellets, with optional regrowth (food_per_regrowth pellets, default 1, every
+Simplified port of wef's Arena (arena.py): a fixed-size rectangle (default) or circle with walls
+and uniformly placed food pellets, with optional regrowth (food_per_regrowth pellets, default 1, every
 food_regrowth_interval seconds, placed uniformly, up to max_food), without wef's food patches, drift,
 decay or randomized size.
 Food replaces GridWorld's grid of Cell values: instead of marking cells as FOOD, the arena
 keeps an (N, 2) array of pellet positions.
 
 The arena owns what is in the world (geometry, food, drawing). What the agent does to it
-(moving, eating) stays in pure functions elsewhere, e.g. movement.py, which takes arena.size.
+(moving, eating) stays in pure functions elsewhere, e.g. movement.py, which takes arena.size and arena.shape.
 
 Intended use at the start of an episode (mirrors GridWorld.reset: agent first, then food):
     arena.reset(seed)
@@ -21,18 +21,22 @@ and at every step: arena.regrow_food(dt, avoid=agent_position).
 import matplotlib.pyplot as plt
 import numpy as np
 
-from zfo.movement import enforce_bounds
+from zfo.movement import check_arena_shape, circle_geometry, enforce_bounds
 
 
 class Arena:
     """
-    Rectangle spanning [0, width] x [0, height] in arena units (e.g. cm), holding food pellets.
+    Arena in the box [0, width] x [0, height] (arena units, e.g. cm), holding food pellets.
+    shape "rectangle" (default): the whole box; "circle": the disc inscribed in it (square size,
+    diameter = width), centered at (width / 2, height / 2).
     """
 
     def __init__(self, size=(100.0, 100.0), n_food=20, food_wall_margin=2.0,
                  food_min_distance=10.0, food_regrowth_interval=None, food_per_regrowth=1, max_food=None,
-                 seed=None):
+                 shape="rectangle", seed=None):
         self.size = (float(size[0]), float(size[1]))
+        check_arena_shape(self.size, shape)
+        self.shape = shape
         self.n_food = n_food                        # pellets placed by spawn_food (GridWorld's n_food)
         self.food_wall_margin = food_wall_margin    # keep pellets at least this far from every wall
         self.food_min_distance = food_min_distance  # keep pellets at least this far from the avoided point (agent)
@@ -50,6 +54,11 @@ class Arena:
     @property
     def height(self):
         return self.size[1]
+
+    @property
+    def max_distance(self):
+        """The largest distance between two points of the arena: the diagonal, or a circle's diameter."""
+        return float(np.hypot(*self.size)) if self.shape == "rectangle" else self.width
 
     @property
     def num_food(self):
@@ -127,16 +136,30 @@ class Arena:
         """
         Keep a body of radius body_radius inside the walls. Returns (clipped_position, hit_wall).
         """
-        return enforce_bounds(position, self.size, body_radius)
+        return enforce_bounds(position, self.size, body_radius, self.shape)
 
     def random_position(self, margin=0.0):
         """
         Uniformly sample a position at least margin away from every wall (e.g. an agent's start).
+        Rectangle: x, then y, uniform. Circle: uniform over the disc of radius radius - margin
+        (radius sqrt(u), so the density is uniform in area), angle then radius.
         """
+        if self.shape == "circle":
+            center, radius = circle_geometry(self.size)
+            angle = self.np_random.uniform(-np.pi, np.pi)
+            distance = (radius - margin) * np.sqrt(self.np_random.uniform())
+            return center + distance * np.array([np.cos(angle), np.sin(angle)])
         return np.array([
             self.np_random.uniform(margin, self.width - margin),
             self.np_random.uniform(margin, self.height - margin),
         ])
+
+    def outline(self, **patch_kwargs):
+        """The wall as a matplotlib patch (Rectangle or Circle), e.g. to draw it or to clip artists to it."""
+        if self.shape == "circle":
+            center, radius = circle_geometry(self.size)
+            return plt.Circle(center, radius, **patch_kwargs)
+        return plt.Rectangle((0, 0), self.width, self.height, **patch_kwargs)
 
     def draw(self, ax, edgecolor="#52514e", food_color="#1baf7a"):
         """
@@ -144,8 +167,7 @@ class Arena:
         Returns the food artist; to animate eating, call food_artist.set_offsets(arena.food_positions)
         each frame.
         """
-        ax.add_patch(plt.Rectangle((0, 0), self.width, self.height, fill=False,
-                                   edgecolor=edgecolor, linewidth=1.5))
+        ax.add_patch(self.outline(fill=False, edgecolor=edgecolor, linewidth=1.5))
         food_artist = ax.scatter(self.food_positions[:, 0], self.food_positions[:, 1], s=20,
                                  color=food_color, edgecolor="none", zorder=2)
         pad = 0.03 * max(self.size)

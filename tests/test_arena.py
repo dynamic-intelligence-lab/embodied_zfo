@@ -3,6 +3,7 @@ Sanity checks for the food in arena.py. Run with: pytest test_arena.py
 """
 
 import numpy as np
+import pytest
 
 from zfo.arena import Arena
 
@@ -150,3 +151,29 @@ def test_reset_restarts_regrowth_clock():
         arena.regrow_food(0.1)             # 9.5 s: no tick yet
     arena.reset()
     assert sum(arena.regrow_food(0.1) for _ in range(95)) == 0
+
+
+def test_circle_positions_are_inside_the_disc_and_uniform():
+    arena = Arena(shape="circle", seed=0)
+    points = np.array([arena.random_position(margin=5.0) for _ in range(4000)])
+    distance = np.linalg.norm(points - START, axis=1)
+    assert distance.max() <= 45.0                              # radius 50 minus the margin
+    # uniform over the area: half the points within 45 / sqrt(2) of the center
+    assert abs(np.mean(distance < 45.0 / np.sqrt(2)) - 0.5) < 0.03
+
+
+def test_circle_food_respects_wall_margin_and_agent():
+    arena = make_arena(shape="circle")
+    distance = np.linalg.norm(arena.food_positions - START, axis=1)
+    assert len(arena.food_positions) == arena.n_food
+    assert distance.max() <= 50.0 - arena.food_wall_margin and distance.min() >= arena.food_min_distance
+
+
+def test_circle_geometry():
+    arena = Arena(shape="circle")
+    assert arena.max_distance == 100.0                         # the diameter
+    assert Arena().max_distance == np.hypot(100.0, 100.0)      # rectangle: the diagonal
+    clipped, hit_wall = arena.clip(np.array([99.0, 99.0]), body_radius=1.0)
+    assert hit_wall and np.linalg.norm(clipped - START) == pytest.approx(49.0)
+    with pytest.raises(ValueError):
+        Arena(size=(100.0, 50.0), shape="circle")

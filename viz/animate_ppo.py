@@ -25,7 +25,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 from matplotlib.animation import FFMpegWriter, FuncAnimation
 from matplotlib.collections import LineCollection
-from matplotlib.patches import Circle, Rectangle, Wedge
+from matplotlib.patches import Circle, Wedge
 from stable_baselines3 import PPO
 
 from zfo.env import EAT_THRESHOLD
@@ -147,11 +147,11 @@ def make_animation(model, name, seed, sampled=False):
     cone = Wedge((0, 0), env.eat_radius, 0, 0, facecolor=AGENT, edgecolor=AGENT, zorder=3)
     body = Circle((0, 0), env.body_radius, color=AGENT, zorder=4)
     # sensing range: pellets outside this disc give a zero observation; drawn only when it is shorter than
-    # the arena diagonal (the default sees everything), and clipped to the walls
+    # the arena's largest distance (the default sees everything), and clipped to the walls
     sensing = Circle((0, 0), env.sensing_range, facecolor=AGENT, edgecolor=AGENT, alpha=0.07, linewidth=1,
-                     zorder=1, visible=env.sensing_range < math.hypot(*env.arena.size))
+                     zorder=1, visible=env.sensing_range < env.arena.max_distance)
     ax_arena.add_patch(sensing)
-    sensing.set_clip_path(Rectangle((0, 0), env.arena.width, env.arena.height, transform=ax_arena.transData))
+    sensing.set_clip_path(env.arena.outline(transform=ax_arena.transData))
     ax_arena.add_patch(cone)
     ax_arena.add_patch(body)
     (heading_line,) = ax_arena.plot([], [], color=TEXT, linewidth=1.5, zorder=5)

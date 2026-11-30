@@ -6,8 +6,9 @@ Helpful beyond the visualizations to make sure math is working out appropriately
 import math
 
 import numpy as np
+import pytest
 
-from zfo.movement import enforce_bounds, propose_pose, step_pose, wrap_angle
+from zfo.movement import check_arena_shape, enforce_bounds, propose_pose, step_pose, wrap_angle
 
 ARENA = (100.0, 100.0)
 CENTER = np.array([50.0, 50.0])
@@ -69,3 +70,33 @@ def test_enforce_bounds_inside_is_unchanged():
     pos, hit_wall = enforce_bounds(CENTER, ARENA, body_radius=1.0)
     assert not hit_wall
     assert np.allclose(pos, CENTER)
+
+
+def test_circle_wall_pulls_back_radially_and_reports_hit():
+    # circle inscribed in ARENA: center (50, 50), radius 50; a body of radius 1 stays within 49
+    outside = np.array([50.0 + 60.0 / math.sqrt(2), 50.0 + 60.0 / math.sqrt(2)])
+    pos, hit_wall = enforce_bounds(outside, ARENA, body_radius=1.0, shape="circle")
+    assert hit_wall and np.linalg.norm(pos - CENTER) == pytest.approx(49.0)
+    assert np.allclose((pos - CENTER) / 49.0, [1 / math.sqrt(2), 1 / math.sqrt(2)])   # same direction
+    # a corner of the box is inside the rectangle but outside the circle
+    corner = np.array([5.0, 5.0])
+    assert not enforce_bounds(corner, ARENA, 1.0)[1] and enforce_bounds(corner, ARENA, 1.0, "circle")[1]
+    pos, hit_wall = enforce_bounds(CENTER + [10.0, -20.0], ARENA, 1.0, shape="circle")
+    assert not hit_wall and np.allclose(pos, CENTER + [10.0, -20.0])
+
+
+def test_circle_wall_lets_the_agent_slide_around_it():
+    # swimming straight into the wall at an angle: the agent stays on the wall and moves along it
+    pos, heading = np.array([50.0, 50.0 + 49.0]), math.radians(30)   # at the top of the wall
+    for _ in range(20):
+        pos, heading, hit_wall = step_pose(pos, heading, 1.0, 0.0, MAX_SPEED, MAX_TURN, DT, ARENA, 1.0, "circle")
+        assert hit_wall and np.linalg.norm(pos - CENTER) == pytest.approx(49.0)
+    assert pos[0] > 50.0 + 5.0      # slid clockwise (toward +x) along the wall
+
+
+def test_check_arena_shape():
+    check_arena_shape((100.0, 100.0), "circle")
+    with pytest.raises(ValueError):
+        check_arena_shape((100.0, 60.0), "circle")     # a circle needs a square box
+    with pytest.raises(ValueError):
+        check_arena_shape((100.0, 100.0), "hexagon")

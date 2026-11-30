@@ -16,11 +16,11 @@ so `import zfo` works from any directory and scripts can be run by path.
 
 | Path | Role |
 |---|---|
-| `zfo/movement.py` | Pure functions: `wrap_angle`, `propose_pose` (first-order kinematics), `enforce_bounds`, `step_pose` |
+| `zfo/movement.py` | Pure functions: `wrap_angle`, `propose_pose` (first-order kinematics), `enforce_bounds` (shape `"rectangle"`: per-axis clip; `"circle"`: radial pull-back onto the wall), `step_pose`, `check_arena_shape`, `circle_geometry` |
 | `zfo/feeding.py` | Pure functions: `food_in_reach`, `nearest_food_in_reach` (eat radius + mouth cone) |
 | `zfo/metabolism.py` | Pure functions: glucose dynamics (`basal_decay`, `movement_cost`, `update_glucose`), `drive`, `drive_reward`, `in_range`, `range_reward` (homeostatic-range reward); placeholder rate constants at the top |
 | `zfo/sensing.py` | Pure functions: `egocentric_bearing`, `nearest_food_observation` (k nearest pellets as proximity, cos/sin bearing, in_reach) |
-| `zfo/arena.py` | `Arena`: walls, food as an `(N, 2)` array, `spawn_food`, `sample_food_positions`, `regrow_food` (`food_per_regrowth` pellets, default 1, every `food_regrowth_interval` s up to `max_food`; off by default), `remove_food`, `draw` |
+| `zfo/arena.py` | `Arena`: walls (`shape` `"rectangle"` = the box `size`, or `"circle"` = the disc inscribed in it; `max_distance`, `outline`), food as an `(N, 2)` array, `spawn_food`, `sample_food_positions`, `regrow_food` (`food_per_regrowth` pellets, default 1, every `food_regrowth_interval` s up to `max_food`; off by default), `remove_food`, `draw` |
 | `zfo/env.py` | `ZebrafishEnv(gymnasium.Env)` (also `from zfo import ZebrafishEnv`): combines the modules above; step order is eat -> move -> regrow -> glucose -> reward -> end; `reward_mode` `"drive"` (default) or `"range"` |
 | `zfo/policies.py` | Scripted policies as `policy(env, obs)`: `forage_action` (reads env state; drives the `viz/animate_env.py` demo, no longer a training baseline), `random_policy` (lower bound in the training table) |
 | `training/train_ppo.py` | SB3 PPO training from a YAML config: `make_env` / `make_ppo_env` (RescaleAction to [-1, 1]; take env kwargs), `load_env_kwargs`, `HomeostasisCallback`; writes `runs/NAME/` (gitignored) |
