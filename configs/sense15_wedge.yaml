@@ -1,0 +1,10 @@
+base: sense15.yaml
+
+# Food-rich wedge: food regrows faster in the top-right quadrant of the circle arena than elsewhere, with
+# no cap on the number of pellets. Same observation as sense15 (no position cue, no memory). The initial
+# n_food pellets are still placed uniformly. Staying near the glucose target needs ~0.13-0.15 pellets/s.
+env:
+  food_wedge: [0.0, 1.5707963]         # rad from the arena center (0 to 90 deg): the top-right quadrant, 1/4 of the area
+  wedge_regrowth_interval: 5.0         # one pellet in the wedge every 5 s: 0.2/s
+  food_regrowth_interval: 20.0         # one pellet in the rest (3/4 of the area) every 20 s: 0.05/s, 12x sparser per area
+  max_food: .inf                       # no cap: pellets accumulate wherever the agent does not eat them

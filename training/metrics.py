@@ -26,7 +26,8 @@ def episode_metrics(infos, dt, glucose_target, episode_duration, eat_cooldown, g
     (move_cmd, turn_cmd, eat_cmd as applied), "eat_attempted", "n_eaten", and "eat_ready" (cooldown
     passed) / "food_in_reach" (pellet in the mouth cone), both at the start of the step, i.e. what the
     agent saw as can_eat / in_reach when it chose the action; the last one also has
-    "total_eaten", "end_reason" and "time" (s) for the whole episode. dt in s.
+    "total_eaten", "end_reason" and "time" (s) for the whole episode. dt in s. Envs with a food_wedge
+    also give "in_wedge" (position after the step), which adds in_wedge_time; other envs leave it out.
     episode_duration: the time limit (s), so time after starvation can be counted (as glucose 0) and
     every episode is averaged over the same duration.
     eat_cooldown: s between successful eats, which caps the eating rate at 1 / eat_cooldown.
@@ -90,7 +91,7 @@ def episode_metrics(infos, dt, glucose_target, episode_duration, eat_cooldown, g
     out_of_reach_time = np.sum(attempts & ~reach) * dt
     during_cooldown_time = np.sum(attempts & reach & ~ready) * dt
 
-    return {
+    metrics = {
         "starved": float(info["end_reason"] == "starved"),
         # mean and std are over alive time only, so misleading for starved episodes; read with "starved"
         "glucose_mean": float(np.mean(glucose_trace)),
@@ -118,6 +119,11 @@ def episode_metrics(infos, dt, glucose_target, episode_duration, eat_cooldown, g
         "eat_during_cooldown_time": float(during_cooldown_time),
         "eat_strikes": float(n_strikes),
     }
+    if "in_wedge" in infos[0]:
+        # s spent inside the food-rich wedge (position after each step); time after starvation counts as
+        # outside, as for in_range_time. Chance level for a uniform occupant: the wedge's area fraction x time
+        metrics["in_wedge_time"] = float(np.sum([i["in_wedge"] for i in infos]) * dt)
+    return metrics
 
 
 def evaluate(policy, env_fn, n_episodes=EVAL_EPISODES, seed=EVAL_SEED):
@@ -146,6 +152,15 @@ def evaluate(policy, env_fn, n_episodes=EVAL_EPISODES, seed=EVAL_SEED):
     per_episode = stack_episodes(results) # records every episode's info in a dict, with metrics as keys
     per_episode["seed"] = seed + np.arange(n_episodes) # stores the seed of each episode
     return per_episode
+
+
+def save_evals(path, evals):
+    """
+    Save {policy: per-episode metrics (evaluate's output)} to path (.npz) with keys "policy/metric", the
+    layout of runs/NAME/eval.npz (read by viz/compare_eval.py's load_eval).
+    """
+    np.savez(path, **{f"{policy}/{key}": values for policy, per_episode in evals.items()
+                      for key, values in per_episode.items()})
 
 
 def stack_episodes(results):

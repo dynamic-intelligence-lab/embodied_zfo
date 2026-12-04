@@ -5,7 +5,8 @@ Run with: python viz/compare_training.py --names RUN ... [--labels LABEL ...] [-
 (saves figures/compare_OUT.png and figures/compare_OUT_eat.png)
 
 compare_OUT.png: survival time, fraction of episodes starved, pellets eaten, time in glucose range (s;
-glucose target error before 2026-11-12; runs saved before in_range_time existed are skipped in that panel).
+glucose target error before 2026-11-12; runs saved before in_range_time existed are skipped in that panel),
+and time in the food wedge (s) when any run has a food wedge (in_wedge_time; runs without one are skipped).
 One row for the whole run; --zoom N adds a second row with the first N env steps and the rollout boundaries
 (one PPO update each), to count how many updates a run needed (default 0: no zoomed row; 100,000 before
 2026-11-12).
@@ -40,6 +41,7 @@ OUTCOME_METRICS = [("time", "survival time (s)", "linear"),
                    ("starved", "fraction of episodes starved", "linear"),
                    ("total_eaten", "pellets eaten", "linear"),
                    ("in_range_time", "time in glucose range (s)", "linear")]
+WEDGE_METRIC = ("in_wedge_time", "time in food wedge (s)", "linear")   # added when a run has a food wedge
 EAT_METRICS = [("eat_attempt_rate", "EAT attempt rate (fraction of time held)", "linear"),
                ("eat_strike_rate", "strikes per s alive", "linear"),
                ("eat_strike_miss", "fraction of strikes that miss", "linear")]
@@ -136,7 +138,9 @@ if __name__ == "__main__":
             parser.error(f"runs labeled {label!r} have different rollout sizes")
         ppo.setdefault(label, config)
     os.makedirs(FIGURES_DIR, exist_ok=True)
-    for suffix, fig in [("", plot_comparison(runs, OUTCOME_METRICS, args.zoom or None, ppo)),
+    has_wedge = any(WEDGE_METRIC[0] in episodes for seeds in runs.values() for episodes in seeds)
+    outcome = OUTCOME_METRICS + [WEDGE_METRIC] * has_wedge
+    for suffix, fig in [("", plot_comparison(runs, outcome, args.zoom or None, ppo)),
                         ("_eat", plot_comparison(runs, EAT_METRICS, ppo=ppo))]:
         path = FIGURES_DIR / f"compare_{args.out}{suffix}.png"
         fig.savefig(path, dpi=150)

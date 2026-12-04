@@ -173,3 +173,27 @@ def test_summarize_skips_labels_and_undefined_episodes():
     summary = summarize(per_episode)
     assert set(summary) == {"eat_efficiency"}
     assert math.isclose(summary["eat_efficiency"], 0.75)
+
+
+def test_in_wedge_time_integrates_steps_in_the_wedge():
+    infos = make_infos([False] * 10)
+    for i, info in enumerate(infos):
+        info["in_wedge"] = i < 4           # 4 steps of 0.1 s in the wedge
+    assert math.isclose(metrics(infos)["in_wedge_time"], 0.4)
+
+
+def test_in_wedge_time_only_for_wedge_envs():
+    assert "in_wedge_time" not in metrics(make_infos([False] * 10))
+
+
+def test_in_wedge_time_from_the_env():
+    # agent parked inside the top-right wedge, then outside it: time in wedge is the time spent there
+    env = ZebrafishEnv(arena_shape="circle", food_wedge=(0.0, math.pi / 2), wedge_regrowth_interval=5.0,
+                       glucose_start=100.0, seed=0)
+    env.reset(seed=0)
+    infos = []
+    for position, seconds in (([70.0, 70.0], 3.0), ([30.0, 70.0], 2.0)):
+        env.position = np.array(position)
+        infos += [env.step(np.zeros(3))[4] for _ in range(round(seconds / env.dt))]
+    m = episode_metrics(infos, env.dt, env.glucose_target, 5.0, env.eat_cooldown)
+    assert math.isclose(m["in_wedge_time"], 3.0)

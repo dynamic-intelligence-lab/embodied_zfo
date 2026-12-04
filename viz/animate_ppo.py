@@ -5,8 +5,10 @@ range) and its EAT command (right, bottom: the policy's mean eat_cmd at
 each step against the shaded EAT region above EAT_THRESHOLD, with, for --sampled, a right axis giving the
 probability that the sampled command holds EAT; move and turn commands are in the status text under the arena).
 What the agent actually did at each step is in the arena: the mouth cone and the status text.
-Run with: python viz/animate_ppo.py [--name ppo] [--seed 10000] [--sampled]
+Run with: python viz/animate_ppo.py [--name ppo] [--seed 10000] [--sampled] [--tag TAG --set env.KEY=VALUE ...]
 (saves figures/ppo_NAME_seedSEED.mp4; _sampled is added with --sampled, _starved if the agent starves)
+--tag / --set replay the agent on changed env settings, as training/evaluate_run.py evaluates them (e.g. a
+wedge-trained agent on uniform food); the video is then ppo_NAME_TAG_seedSEED.mp4 and the title names the tag.
 
 The episode is the same one training.metrics.evaluate runs for that seed (make_ppo_env, deterministic
 actions), and its episode_metrics are printed. --sampled draws actions from the policy's Gaussian instead,
@@ -32,6 +34,7 @@ from zfo.env import EAT_THRESHOLD
 
 from training.metrics import EVAL_SEED, episode_metrics
 from training.probe import eat_probability, policy_gaussian
+from training.evaluate_run import eval_env_kwargs
 from training.train_ppo import RUNS_DIR, load_env_kwargs, make_ppo_env
 from viz.style import AGENT, EAT_MARK, FIGURES_DIR, FOOD, SURFACE, TEXT, TEXT_MUTED, TURN, style_trace
 
@@ -110,12 +113,14 @@ def load_model(name):
     return PPO.load(os.path.join(RUNS_DIR, name, "model"), device="cpu")
 
 
-def make_animation(model, name, seed, sampled=False):
+def make_animation(model, name, seed, sampled=False, env_kwargs=None, tag=None):
     """
     The figure and FuncAnimation of one evaluation episode (seed) of model, with mean or sampled actions,
     labeled with the run name, and the episode's episode_metrics. Nothing is saved; see save_animation.
+    env_kwargs: the env to replay in (default: the run's own); tag names it in the title.
     """
-    env, frames, infos = simulate(model, seed, load_env_kwargs(name), sampled)
+    env_kwargs = load_env_kwargs(name) if env_kwargs is None else env_kwargs
+    env, frames, infos = simulate(model, seed, env_kwargs, sampled)
     metrics = episode_metrics(infos, env.dt, env.glucose_target, env.max_steps * env.dt, env.eat_cooldown,
                               env.glucose_range)
     duration = env.max_steps * env.dt
@@ -187,7 +192,7 @@ def make_animation(model, name, seed, sampled=False):
         add_eat_probability_axis(ax_c, action_std[2])
     cursor_c = ax_c.axvline(0, color=TEXT_MUTED, linewidth=0.8)
 
-    fig.suptitle(f"PPO agent '{name}' ({'sampled' if sampled else 'mean'} actions), "
+    fig.suptitle(f"PPO agent '{name}'{f' on {tag} env' if tag else ''} ({'sampled' if sampled else 'mean'} actions), "
                  f"evaluation episode seed {seed} (start glucose {glucose[0]:.0f}): "
                  f"target error {metrics['glucose_target_error']:.1f}, {metrics['total_eaten']:.0f} eaten, "
                  f"EAT held {100 * metrics['eat_attempt_rate']:.0f}% of the time",
@@ -229,21 +234,23 @@ def make_animation(model, name, seed, sampled=False):
     return fig, anim, metrics
 
 
-def save_animation(anim, name, seed, sampled=False, starved=False):
+def save_animation(anim, name, seed, sampled=False, starved=False, tag=None):
     """
-    Saves anim as figures/ppo_NAME_seedSEED[_sampled][_starved].mp4 and returns the path: _sampled if actions
-    were sampled, _starved if the episode ended in starvation (pass metrics["starved"] from make_animation).
+    Saves anim as figures/ppo_NAME[_TAG]_seedSEED[_sampled][_starved].mp4 and returns the path: _TAG for a
+    replay on changed env settings, _sampled if actions were sampled, _starved if the episode ended in
+    starvation (pass metrics["starved"] from make_animation).
     """
     os.makedirs(FIGURES_DIR, exist_ok=True)
     suffix = ("_sampled" if sampled else "") + ("_starved" if starved else "")
-    out = os.path.join(FIGURES_DIR, f"ppo_{name}_seed{seed}{suffix}.mp4")
+    out = os.path.join(FIGURES_DIR, f"ppo_{name}{f'_{tag}' if tag else ''}_seed{seed}{suffix}.mp4")
     anim.save(out, writer=FFMpegWriter(fps=FPS), dpi=110, savefig_kwargs={"facecolor": SURFACE})
     return out
 
 
-def main(name, seed, sampled=False):
-    _, anim, metrics = make_animation(load_model(name), name, seed, sampled)
-    out = save_animation(anim, name, seed, sampled, starved=bool(metrics["starved"]))
+def main(name, seed, sampled=False, tag=None, overrides=()):
+    env_kwargs = eval_env_kwargs(name, overrides) if overrides else None
+    _, anim, metrics = make_animation(load_model(name), name, seed, sampled, env_kwargs, tag)
+    out = save_animation(anim, name, seed, sampled, starved=bool(metrics["starved"]), tag=tag)
     print(f"saved {out}")
     print("  " + ", ".join(f"{k}={v:.3f}" for k, v in metrics.items()))
 
@@ -253,5 +260,10 @@ if __name__ == "__main__":
     parser.add_argument("--name", default="ppo")
     parser.add_argument("--seed", type=int, default=EVAL_SEED)
     parser.add_argument("--sampled", action="store_true", help="sample actions instead of the mean action")
+    parser.add_argument("--tag", help="name of the changed env (needed with --set): video ppo_NAME_TAG_seedSEED.mp4")
+    parser.add_argument("--set", nargs="+", default=[], metavar="env.KEY=VALUE", dest="overrides",
+                        help="replay on changed env settings, as training/evaluate_run.py")
     args = parser.parse_args()
-    main(args.name, args.seed, args.sampled)
+    if bool(args.tag) != bool(args.overrides):
+        parser.error("--tag and --set go together")
+    main(args.name, args.seed, args.sampled, args.tag, args.overrides)

@@ -114,6 +114,8 @@ if __name__ == "__main__":
               ("total_eaten", "pellets eaten")]
     if "in_range_time" in episodes:         # older runs did not save it
         panels.append(("in_range_time", "time in glucose range (s)"))
+    if "in_wedge_time" in episodes:         # food-wedge runs only
+        panels.append(("in_wedge_time", "time in food wedge (s)"))
     fig, axes = plt.subplots(1, len(panels), figsize=(5 * len(panels), 3.75))
     ppo = load_run_config(args.name).ppo   # rollout size: n_envs * n_steps
     for ax, (key, ylabel) in zip(axes, panels):

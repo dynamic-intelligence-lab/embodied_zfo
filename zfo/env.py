@@ -15,7 +15,7 @@ Within a step, in order:
             eat the nearest one (at the pose the agent observed when it chose to eat)
  2. move:   step_pose with (move_cmd, turn_cmd)
  3. regrow: Arena.regrow_food over dt (food_per_regrowth pellets every food_regrowth_interval s, up to max_food,
-            away from the agent's new position); off by default
+            away from the agent's new position; plus the food_wedge's own clock); off by default
  4. glucose: update_glucose over dt (decay, movement and turning cost, intake)
  5. reward: reward_mode="drive" (default): drive_reward(glucose before, glucose after) / reward_scale, as in
             the Gutkin paper / GridWorld; reward_mode="range": range_reward (a rate per second inside
@@ -31,13 +31,13 @@ import gymnasium as gym
 import numpy as np
 from gymnasium import spaces
 
-from zfo.arena import Arena
+from zfo.arena import Arena, in_wedge
 from zfo.feeding import nearest_food_in_reach
 from zfo.metabolism import (GLUCOSE_HALF_LIFE, GLUCOSE_MAX, GLUCOSE_RANGE, GLUCOSE_TARGET, IN_RANGE_REWARD_RATE,
                         INTAKE_AMOUNT, MOVE_COST_EXPONENT, MOVE_COST_RATE, STARVATION_PENALTY,
                         STARVATION_THRESHOLD, TURN_COST_RATE, decay_rate_from_half_life, drive, drive_reward,
                         range_reward, update_glucose)
-from zfo.movement import step_pose
+from zfo.movement import circle_geometry, step_pose
 from zfo.sensing import nearest_food_observation
 
 EAT_COOLDOWN = 0.5    # s; minimum time between successful eats (handling time; placeholder)
@@ -62,7 +62,10 @@ class ZebrafishEnv(gym.Env):
     eat_attempt_resets_cooldown=True makes a failed EAT cost something: an attempt restarts the cooldown
     whether or not it eats (default False: only a successful eat does, as in GridWorld).
     food_regrowth_interval (s, default None = off) grows food_per_regrowth pellets (default 1), placed
-    uniformly, every interval seconds, never past max_food (default n_food); see Arena.regrow_food.
+    uniformly, every interval seconds, never past max_food (default n_food; math.inf: no cap); see
+    Arena.regrow_food. food_wedge = (start, end) (rad, from the arena center; circle arena only) adds a
+    food-rich sector: one pellet grows in it every wedge_regrowth_interval s, and the ordinary regrowth
+    places its pellets in the rest of the arena (the initial n_food pellets stay uniform).
     eat_press_resets_cooldown=True is the stricter cost: every press restarts the cooldown, including
     presses made during it, so holding EAT strikes only once and eating needs a release then a tap
     (implies the attempt rule).
@@ -79,7 +82,8 @@ class ZebrafishEnv(gym.Env):
     metadata = {"render_modes": []}
 
     def __init__(self, arena_size=(100.0, 100.0), arena_shape="rectangle", n_food=20, food_min_distance=10.0,
-                 food_regrowth_interval=None, food_per_regrowth=1, max_food=None, dt=0.1, episode_duration=120.0,
+                 food_regrowth_interval=None, food_per_regrowth=1, max_food=None, food_wedge=None,
+                 wedge_regrowth_interval=None, dt=0.1, episode_duration=120.0,
                  max_speed=10.0, max_turn_rate=math.pi, body_radius=1.0, start_margin=5.0,
                  eat_radius=2.0, mouth_angle=math.radians(90), eat_cooldown=EAT_COOLDOWN,
                  glucose_target=GLUCOSE_TARGET, glucose_max=GLUCOSE_MAX, glucose_start=None,
@@ -95,7 +99,8 @@ class ZebrafishEnv(gym.Env):
         super().__init__()
         self.arena = Arena(size=arena_size, n_food=n_food, food_min_distance=food_min_distance,
                            food_regrowth_interval=food_regrowth_interval, food_per_regrowth=food_per_regrowth,
-                           max_food=max_food, shape=arena_shape, seed=seed)
+                           max_food=max_food, shape=arena_shape, food_wedge=food_wedge,
+                           wedge_regrowth_interval=wedge_regrowth_interval, seed=seed)
 
         # time
         self.dt = dt                                        # s per step
@@ -310,7 +315,11 @@ class ZebrafishEnv(gym.Env):
         return np.concatenate([internal, food.ravel()]).astype(np.float32)
 
     def _get_info(self):
-        return {
+        """
+        State after the step (or reset); with a food_wedge, also "in_wedge": whether the agent's position
+        is inside it (for the in_wedge_time metric).
+        """
+        info = {
             "glucose": self.glucose,
             "drive": drive(self.glucose, self.glucose_target, self.drive_n, self.drive_m),
             "position": self.position.copy(),
@@ -319,3 +328,7 @@ class ZebrafishEnv(gym.Env):
             "total_eaten": self.total_eaten,
             "time": self.step_count * self.dt,
         }
+        if self.arena.food_wedge is not None:
+            info["in_wedge"] = bool(in_wedge(self.position, circle_geometry(self.arena.size)[0],
+                                             self.arena.food_wedge))
+        return info

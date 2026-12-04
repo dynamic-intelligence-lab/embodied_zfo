@@ -41,7 +41,7 @@ from stable_baselines3.common.logger import configure
 
 from training.config import (DEFAULT_CONFIG, REPO_ROOT, RUNS_DIR, load_config, load_run_config,
                              resolve_config_path, save_config)
-from training.metrics import (episode_metrics, evaluate, ppo_policy, print_comparison, stack_episodes,
+from training.metrics import (episode_metrics, evaluate, ppo_policy, print_comparison, save_evals, stack_episodes,
                               summarize)
 from zfo.env import ZebrafishEnv
 from zfo.metabolism import GLUCOSE_RANGE
@@ -179,7 +179,5 @@ if __name__ == "__main__":
         "ppo": evaluate(ppo_policy(model), ppo_env_fn),
     }
     # per-episode metrics, keys "policy/metric": load with np.load(runs/NAME/eval.npz)
-    np.savez(os.path.join(run_dir, "eval.npz"),
-             **{f"{name}/{key}": values for name, per_episode in evals.items()
-                for key, values in per_episode.items()})
+    save_evals(os.path.join(run_dir, "eval.npz"), evals)
     print_comparison({name: summarize(per_episode) for name, per_episode in evals.items()})

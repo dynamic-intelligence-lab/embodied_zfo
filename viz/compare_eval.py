@@ -3,6 +3,7 @@ Final-model comparison: the evaluation episodes (runs/NAME/eval.npz) of several 
 side, one column per run (or per group of runs). Every run is evaluated on the same seeded episodes
 (training/metrics.py, EVAL_SEED), so the columns differ only in the model and its env settings.
 Run with: python viz/compare_eval.py --names RUN ... [--labels LABEL ...] [--out OUT]
+(RUN:TAG reads runs/RUN/eval_TAG.npz, a re-evaluation from training/evaluate_run.py, instead of eval.npz)
 (saves figures/compare_OUT_eval.png, next to compare_training.py's compare_OUT.png)
 
 Runs given the same label are seeds of one setting, and the seed is the unit of analysis: the dots are
@@ -13,7 +14,8 @@ marker is the mean ± standard error over its episodes.
 A "\\n" in a label starts a new line. The dotted line in each column is the random policy's mean on
 the same episodes and env settings (its seed is fixed, so it is the same for every seed of a setting).
 Panels: survival time, fraction starved (no dots: each episode is 0 or 1), pellets eaten, time in the
-glucose range and mean glucose (time after starvation counts as 0; shaded: the default glucose range).
+glucose range and mean glucose (time after starvation counts as 0; shaded: the default glucose range),
+and time in the food wedge when any run has one (in_wedge_time; runs without one are left out).
 A run whose eval.npz lacks a metric (saved before it existed) is left out of that panel.
 """
 
@@ -35,15 +37,18 @@ EVAL_METRICS = [("time", "survival time (s)"),
                 ("total_eaten", "pellets eaten"),
                 ("in_range_time", "time in glucose range (s)"),
                 ("glucose_mean", "mean glucose")]
+WEDGE_METRIC = ("in_wedge_time", "time in food wedge (s)")   # added when a run has a food wedge
 NO_DOTS = ("starved",)   # 0/1 per episode: dots would only pile up at 0 and 1
 
 
 def load_eval(name):
     """
     The evaluation episodes of runs/NAME: {policy: {metric: (n_episodes,) array}}, policies "ppo" and
-    "random" (eval.npz keys are "policy/metric").
+    "random" (eval.npz keys are "policy/metric"). "NAME:TAG" loads runs/NAME/eval_TAG.npz instead, a
+    re-evaluation on changed env settings (training/evaluate_run.py).
     """
-    data = np.load(os.path.join(RUNS_DIR, name, "eval.npz"))
+    name, _, tag = name.partition(":")
+    data = np.load(os.path.join(RUNS_DIR, name, f"eval_{tag}.npz" if tag else "eval.npz"))
     evals = {}
     for key in data.files:
         policy, metric = key.split("/", 1)
@@ -171,7 +176,9 @@ if __name__ == "__main__":
     if len(labels) != len(args.names):
         parser.error("--labels needs one label per --names entry")
 
-    fig = plot_eval_comparison(group_runs(args.names, labels))
+    groups = group_runs(args.names, labels)
+    has_wedge = any(WEDGE_METRIC[0] in e["ppo"] for evals in groups.values() for e in evals)
+    fig = plot_eval_comparison(groups, EVAL_METRICS + [WEDGE_METRIC] * has_wedge)
     os.makedirs(FIGURES_DIR, exist_ok=True)
     path = FIGURES_DIR / f"compare_{args.out}_eval.png"
     fig.savefig(path, dpi=150)

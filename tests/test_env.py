@@ -354,3 +354,14 @@ def test_circle_arena_keeps_the_agent_inside_and_flags_the_wall():
         if terminated or truncated:
             break
     assert any(hits)
+
+
+def test_food_wedge_grows_pellets_in_the_wedge_without_a_cap():
+    from zfo.arena import in_wedge
+    env = ZebrafishEnv(arena_shape="circle", n_food=0, food_wedge=(0.0, math.pi / 2), wedge_regrowth_interval=1.0,
+                       max_food=math.inf, glucose_start=100.0, seed=0)
+    env.reset(seed=0)
+    for _ in range(round(30.0 / env.dt)):
+        env.step(np.zeros(3))              # idle: 30 s, nothing eaten
+    assert env.arena.num_food == 30
+    assert in_wedge(env.arena.food_positions, np.array([50.0, 50.0]), (0.0, math.pi / 2)).all()

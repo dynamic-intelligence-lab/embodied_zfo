@@ -61,3 +61,27 @@ def test_load_env_kwargs_of_missing_run_is_default():
 def test_default_run_name():
     assert default_run_name("configs/sense15.yaml", 0) == "sense15"
     assert default_run_name("configs/sense15.yaml", 3) == "sense15_seed3"
+
+
+def test_evaluate_run_changes_only_env_settings(monkeypatch):
+    import pytest
+    import training.evaluate_run as evaluate_run
+    monkeypatch.setattr(evaluate_run, "load_env_kwargs", lambda name: {"n_food": 15, "sensing_range": 15.0})
+    env_kwargs = evaluate_run.eval_env_kwargs("any", ["env.food_regrowth_interval=20", "env.n_food=5"])
+    assert env_kwargs == {"n_food": 5, "sensing_range": 15.0, "food_regrowth_interval": 20}
+    with pytest.raises(ValueError):
+        evaluate_run.eval_env_kwargs("any", ["ppo.n_epochs=3"])        # not an env setting
+    with pytest.raises(ValueError):
+        evaluate_run.eval_env_kwargs("any", ["env.not_an_arg=1"])      # not a ZebrafishEnv argument
+
+
+def test_tagged_evals_load_like_eval_npz(tmp_path, monkeypatch):
+    import viz.compare_eval as compare_eval
+    from training.metrics import save_evals
+    (tmp_path / "run").mkdir()
+    evals = {"ppo": {"time": np.array([1.0, 2.0])}, "random": {"time": np.array([3.0, 4.0])}}
+    save_evals(tmp_path / "run" / "eval.npz", evals)
+    save_evals(tmp_path / "run" / "eval_uniform.npz", {"ppo": {"time": np.array([5.0])}, "random": {"time": np.array([6.0])}})
+    monkeypatch.setattr(compare_eval, "RUNS_DIR", str(tmp_path))
+    assert compare_eval.load_eval("run")["random"]["time"].tolist() == [3.0, 4.0]
+    assert compare_eval.load_eval("run:uniform")["ppo"]["time"].tolist() == [5.0]

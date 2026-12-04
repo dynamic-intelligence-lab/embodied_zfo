@@ -177,3 +177,61 @@ def test_circle_geometry():
     assert hit_wall and np.linalg.norm(clipped - START) == pytest.approx(49.0)
     with pytest.raises(ValueError):
         Arena(size=(100.0, 50.0), shape="circle")
+
+
+# ---- food-rich wedge (food_wedge, wedge_regrowth_interval) ----
+
+CIRCLE_CENTER = np.array([50.0, 50.0])
+TOP_RIGHT = (0.0, np.pi / 2)       # the quadrant x > 50, y > 50
+
+
+def test_in_wedge_handles_angles_across_pi():
+    from zfo.arena import in_wedge
+    points = np.array([[60.0, 55.0], [40.0, 55.0], [40.0, 45.0], [60.0, 45.0]])   # quadrants 1, 2, 3, 4
+    assert in_wedge(points, CIRCLE_CENTER, TOP_RIGHT).tolist() == [True, False, False, False]
+    # a wedge across the -x axis (from 135 to 225 deg), given with end > pi
+    assert in_wedge(points, CIRCLE_CENTER, (3 * np.pi / 4, 5 * np.pi / 4)).tolist() == [False, True, True, False]
+
+
+def test_wedge_needs_a_circle_and_both_settings():
+    with pytest.raises(ValueError):
+        Arena(food_wedge=TOP_RIGHT, wedge_regrowth_interval=1.0)                   # rectangle
+    with pytest.raises(ValueError):
+        Arena(shape="circle", food_wedge=TOP_RIGHT)                                # no wedge clock
+    with pytest.raises(ValueError):
+        Arena(shape="circle", wedge_regrowth_interval=1.0)                         # no wedge
+    with pytest.raises(ValueError):
+        Arena(shape="circle", food_wedge=(1.0, 0.5), wedge_regrowth_interval=1.0)  # end before start
+
+
+def test_wedge_and_background_pellets_land_in_their_regions():
+    from zfo.arena import in_wedge
+    arena = Arena(shape="circle", seed=0, food_regrowth_interval=0.01, food_wedge=TOP_RIGHT,
+                  wedge_regrowth_interval=0.01, max_food=np.inf)
+    arena.regrow_food(1.0)                 # 100 ticks of each clock: 100 outside, then 100 in the wedge
+    inside = in_wedge(arena.food_positions, CIRCLE_CENTER, TOP_RIGHT)
+    assert arena.num_food == 200
+    assert not inside[:100].any() and inside[100:].all()
+    radius = np.linalg.norm(arena.food_positions - CIRCLE_CENTER, axis=1)
+    assert np.all(radius <= 50.0 - arena.food_wall_margin + 1e-9)
+
+
+def test_wedge_clock_rate_is_independent_of_dt():
+    # wedge every 2 s and background every 10 s over 120 s, no cap: 60 + 12 pellets for any dt
+    for dt in (0.05, 0.1, 0.3):
+        arena = Arena(shape="circle", seed=0, food_regrowth_interval=10.0, food_wedge=TOP_RIGHT,
+                      wedge_regrowth_interval=2.0, max_food=np.inf)
+        assert sum(arena.regrow_food(dt) for _ in range(round(120.0 / dt))) == 72
+
+
+def test_wedge_regrowth_respects_a_cap():
+    arena = Arena(shape="circle", seed=0, food_wedge=TOP_RIGHT, wedge_regrowth_interval=1.0, max_food=3)
+    assert sum(arena.regrow_food(1.0) for _ in range(10)) == 3
+
+
+def test_reset_restarts_wedge_clock():
+    arena = Arena(shape="circle", seed=0, food_wedge=TOP_RIGHT, wedge_regrowth_interval=10.0, max_food=np.inf)
+    for _ in range(95):
+        arena.regrow_food(0.1)             # 9.5 s: no tick yet
+    arena.reset()
+    assert sum(arena.regrow_food(0.1) for _ in range(95)) == 0
