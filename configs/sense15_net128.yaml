@@ -1,0 +1,4 @@
+base: sense15.yaml
+
+ppo:
+  net_arch: [128, 128]                 # actor hidden layers; the critic follows (critic_net_arch: null in default.yaml)

@@ -16,16 +16,23 @@ data and are skipped there. (EAT efficiency is left out: on training episodes, s
 short bouts, so it is noise-dominated; see docs/PORTING_NOTES.md.)
 Episodes are grouped by rollout as in viz/plot_training.py; the per-episode dots are left out so the
 runs stay readable.
+Runs given the same label are seeds of one setting (as in viz/compare_eval.py), and the seed is the unit:
+each seed's per-rollout mean, then line = mean of those across seeds, band = ±1 standard error across
+seeds, at the rollouts where every seed ended an episode (seeds must share the rollout size). A setting
+with a single run keeps the band = ±1 standard error over that rollout's episodes. At most 4 settings
+per figure, any number of seeds each.
 """
 
 import argparse
 import os
 
 import matplotlib.pyplot as plt
+import numpy as np
 from matplotlib.ticker import FuncFormatter
 
 from training.config import load_run_config
-from viz.plot_training import STEPS_PER_ROLLOUT, load_train_episodes, plot_learning_curve
+from viz.plot_training import (STEPS_PER_ROLLOUT, draw_rollout_summary, load_train_episodes, rollout_index,
+                               rollout_summary)
 from viz.style import FIGURES_DIR, RUN_COLORS, TEXT_MUTED
 
 # (episode_metrics key, y label, y scale)
@@ -49,12 +56,32 @@ def set_y_scale(ax, yscale):
         ax.yaxis.set_minor_formatter(plain)
 
 
+def seed_rollout_summary(seeds, key, steps_per_rollout=STEPS_PER_ROLLOUT):
+    """
+    Per-rollout summary (rollouts, center, low, high), as viz.plot_training.rollout_summary, of the
+    seeds of one setting (a list of train episodes). One seed: its rollout_summary (band = ±1 standard
+    error over episodes). Several: each seed's per-rollout mean, then center = mean across seeds and
+    band = ±1 standard error across seeds (ddof=1, as viz/compare_eval.py), at the rollouts every seed has.
+    """
+    summaries = [rollout_summary(rollout_index(episodes["timestep"], steps_per_rollout), episodes[key])
+                 for episodes in seeds]
+    if len(seeds) == 1:
+        return summaries[0]
+    shared = summaries[0][0]
+    for rollouts, *_ in summaries[1:]:
+        shared = np.intersect1d(shared, rollouts)
+    means = np.stack([center[np.isin(rollouts, shared)] for rollouts, center, _, _ in summaries])
+    center = means.mean(axis=0)
+    standard_error = means.std(axis=0, ddof=1) / np.sqrt(len(seeds))
+    return shared, center, center - standard_error, center + standard_error
+
+
 def plot_comparison(runs, metrics, zoom=None, ppo=None):
     """
-    Figure comparing runs = {label: train episodes (load_train_episodes)}, one column per metrics entry:
-    one row for the whole run, plus (zoom = env steps) one for the first zoom steps with the rollout
-    boundaries. Colors follow RUN_COLORS in order. ppo = {label: PPOConfig} sets each run's rollout size
-    (default: 8 envs x 1024 steps, as before configs).
+    Figure comparing runs = {label: [train episodes (load_train_episodes), one per seed]}, one column per
+    metrics entry: one row for the whole run, plus (zoom = env steps) one for the first zoom steps with
+    the rollout boundaries. Colors follow RUN_COLORS in order. ppo = {label: PPOConfig} sets each
+    setting's rollout size (default: 8 envs x 1024 steps, as before configs).
     """
     rollout_steps = {label: STEPS_PER_ROLLOUT if ppo is None else ppo[label].n_envs * ppo[label].n_steps
                      for label in runs}
@@ -66,11 +93,13 @@ def plot_comparison(runs, metrics, zoom=None, ppo=None):
                              squeeze=False)
     for row, xmax in enumerate(rows):
         for col, (key, ylabel, yscale) in enumerate(metrics):
-            for color, (label, episodes) in zip(RUN_COLORS, runs.items()):
-                if key not in episodes:   # run saved before this metric existed
+            for color, (label, seeds) in zip(RUN_COLORS, runs.items()):
+                if any(key not in episodes for episodes in seeds):   # run saved before this metric existed
                     continue
-                plot_learning_curve(axes[row, col], episodes, key, ylabel, rollout_steps[label], xmax=xmax,
-                                    color=color, label=label, dots=False)
+                n = f" (n = {len(seeds)} seeds)" if len(seeds) > 1 else ""
+                summary = seed_rollout_summary(seeds, key, rollout_steps[label])
+                draw_rollout_summary(axes[row, col], summary, ylabel, rollout_steps[label], xmax=xmax,
+                                     color=color, label=label + n)
             set_y_scale(axes[row, col], yscale)
     axes[0, 0].legend(frameon=False, fontsize=9)
     if zoom is not None:
@@ -78,7 +107,10 @@ def plot_comparison(runs, metrics, zoom=None, ppo=None):
         axes[1, 0].set_title(f"first {zoom:,} steps; vertical lines = rollout boundaries "
                              f"({sizes} steps each)", fontsize=9, loc="left", color=TEXT_MUTED)
     envs = " / ".join(str(n) for n in n_envs)
-    fig.suptitle(f"{envs} envs per run; line = mean per rollout, band = ±1 standard error")
+    pooled = any(len(seeds) > 1 for seeds in runs.values())
+    band = ("band = ±1 SE across seeds of per-seed rollout means (single runs: over episodes)" if pooled
+            else "band = ±1 standard error")
+    fig.suptitle(f"{envs} envs per run; line = mean per rollout, {band}")
     fig.tight_layout()
     return fig
 
@@ -86,7 +118,8 @@ def plot_comparison(runs, metrics, zoom=None, ppo=None):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--names", nargs="+", required=True, help="runs/NAME directories to compare")
-    parser.add_argument("--labels", nargs="+", help="legend labels, one per name (default: the names)")
+    parser.add_argument("--labels", nargs="+",
+                        help="legend labels, one per name (default: the names); repeated labels pool seeds")
     parser.add_argument("--zoom", type=int, default=0,
                         help="env steps shown in an extra zoomed row (default 0: no zoomed row)")
     parser.add_argument("--out", default="runs", help="figure names: figures/compare_OUT*.png")
@@ -95,8 +128,13 @@ if __name__ == "__main__":
     if len(labels) != len(args.names):
         parser.error("--labels needs one label per --names entry")
 
-    runs = {label: load_train_episodes(name) for label, name in zip(labels, args.names)}
-    ppo = {label: load_run_config(name).ppo for label, name in zip(labels, args.names)}
+    runs, ppo = {}, {}
+    for label, name in zip(labels, args.names):
+        runs.setdefault(label, []).append(load_train_episodes(name))
+        config = load_run_config(name).ppo
+        if label in ppo and ppo[label].n_envs * ppo[label].n_steps != config.n_envs * config.n_steps:
+            parser.error(f"runs labeled {label!r} have different rollout sizes")
+        ppo.setdefault(label, config)
     os.makedirs(FIGURES_DIR, exist_ok=True)
     for suffix, fig in [("", plot_comparison(runs, OUTCOME_METRICS, args.zoom or None, ppo)),
                         ("_eat", plot_comparison(runs, EAT_METRICS, ppo=ppo))]:

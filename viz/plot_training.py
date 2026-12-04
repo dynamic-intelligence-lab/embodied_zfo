@@ -73,15 +73,27 @@ def plot_learning_curve(ax, episodes, key, ylabel, steps_per_rollout=STEPS_PER_R
     color / label / dots=False let several runs share one axes (viz/compare_training.py).
     """
     timestep, values = episodes["timestep"], episodes[key]
-    rollouts, center, low, high = rollout_summary(rollout_index(timestep, steps_per_rollout), values)
+    summary = rollout_summary(rollout_index(timestep, steps_per_rollout), values)
+    if dots:
+        ax.scatter(timestep, values, s=6 if xmax else 4, color=TEXT_MUTED, alpha=0.4 if xmax else 0.25,
+                   linewidths=0)
+    draw_rollout_summary(ax, summary, ylabel, steps_per_rollout, xmax, color, label)
+
+
+def draw_rollout_summary(ax, summary, ylabel, steps_per_rollout=STEPS_PER_ROLLOUT, xmax=None, color=AGENT,
+                         label=None):
+    """
+    Draw a per-rollout summary (rollouts, center, low, high), as from rollout_summary, as a line with a
+    band, one marker per rollout, placed at the end of each rollout. With xmax, zooms to the first xmax
+    env steps and draws the rollout boundaries. Shared by plot_learning_curve and the seed-pooled curves
+    of viz/compare_training.py.
+    """
+    rollouts, center, low, high = summary
     x = (rollouts + 1) * steps_per_rollout   # end of the rollout: the experience the policy had
     if xmax is not None:
         ax.set_xlim(0, xmax)
         for boundary in np.arange(steps_per_rollout, xmax, steps_per_rollout):   # one policy update each
             ax.axvline(boundary, color=GRID, linewidth=0.8, zorder=0)
-    if dots:
-        ax.scatter(timestep, values, s=6 if xmax else 4, color=TEXT_MUTED, alpha=0.4 if xmax else 0.25,
-                   linewidths=0)
     ax.fill_between(x, low, high, color=color, alpha=0.2, linewidth=0)
     ax.plot(x, center, color=color, linewidth=1.5, marker="o", markersize=4 if xmax else 2, label=label)
     ax.set_facecolor(SURFACE)
