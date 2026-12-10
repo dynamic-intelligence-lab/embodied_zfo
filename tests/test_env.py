@@ -28,7 +28,9 @@ def env_with_pellet_ahead(**kwargs):
 def test_passes_gymnasium_checker():
     for kwargs in [{}, {"obs_mode": "internal"}, {"n_nearest": 3}, {"sensing_range": 20.0},
                    {"observe_can_eat": False, "observe_in_reach": False, "n_nearest": 2},
-                   {"observe_wall": True}, {"observe_wall": True, "obs_mode": "internal"}]:
+                   {"observe_wall": True}, {"observe_wall": True, "obs_mode": "internal"},
+                   {"observe_position": True}, {"observe_position": True, "arena_shape": "circle"},
+                   {"observe_position": True, "observe_heading": True}, {"observe_heading": True}]:
         check_env(ZebrafishEnv(**kwargs), skip_render_check=True)
 
 
@@ -82,6 +84,47 @@ def test_wall_flag_is_off_by_default():
     env.position, env.heading = np.array([100.0 - env.body_radius - 0.5, 50.0]), 0.0
     obs, _, _, _, info = env.step([1.0, 0.0, 0.0])
     assert info["hit_wall"] and obs.shape == (6,)
+
+
+def test_position_input_is_scaled_about_the_center_and_follows_the_agent():
+    # columns [glucose, can_eat, hit_wall, x, y, food...]; the rest of the observation is unchanged
+    env = env_with_pellet_ahead(observe_wall=True, observe_position=True)
+    obs = env._get_obs()
+    assert obs.shape == (9,) and env.observation_space.contains(obs)
+    assert np.allclose(obs[3:5], 0.0)                       # at the center
+    assert np.array_equal(np.delete(obs, [3, 4]), env_with_pellet_ahead(observe_wall=True)._get_obs())
+    env.arena.food_positions = np.empty((0, 2))
+    env.position = np.array([75.0, 10.0])
+    assert np.allclose(env._get_obs()[3:5], [0.5, -0.8])
+    obs = env.step([1.0, 0.0, 0.0])[0]                       # 1 unit in +x over dt = 0.1
+    assert np.allclose(obs[3:5], [0.52, -0.8])
+    assert not ZebrafishEnv().observe_position              # off by default
+
+
+def test_position_input_stays_in_the_unit_disc_in_the_circle_arena():
+    env = ZebrafishEnv(arena_shape="circle", observe_can_eat=False, observe_position=True, seed=0)
+    env.reset(seed=1)
+    for _ in range(600):                                     # swims to the wall and slides along it
+        obs, _, terminated, truncated, info = env.step([1.0, 0.3, 0.0])
+        assert np.allclose(obs[1:3], (info["position"] - 50.0) / 50.0, atol=1e-6)
+        assert np.linalg.norm(obs[1:3]) <= 1.0
+        if terminated or truncated:
+            break
+
+
+def test_heading_input_is_the_world_frame_heading_after_position():
+    # columns [glucose, can_eat, x, y, cos, sin, food...]; turning changes it, the food columns are unchanged
+    env = env_with_pellet_ahead(observe_position=True, observe_heading=True)
+    obs = env._get_obs()
+    assert obs.shape == (10,) and env.observation_space.contains(obs)
+    assert np.allclose(obs[4:6], [1.0, 0.0])                # facing +x
+    assert np.array_equal(np.delete(obs, [4, 5]), env_with_pellet_ahead(observe_position=True)._get_obs())
+    env.arena.food_positions = np.empty((0, 2))
+    env.heading = 3 * math.pi / 4
+    assert np.allclose(env._get_obs()[4:6], [-math.sqrt(0.5), math.sqrt(0.5)])
+    obs = env.step([0.0, -1.0, 0.0])[0]                      # turns right by pi * dt
+    assert np.allclose(obs[4:6], [math.cos(0.65 * math.pi), math.sin(0.65 * math.pi)], atol=1e-6)
+    assert not ZebrafishEnv().observe_heading               # off by default
 
 
 def test_hidden_in_reach_is_dropped_for_every_sensed_pellet():

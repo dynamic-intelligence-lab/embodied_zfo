@@ -3,7 +3,8 @@ Final-model comparison: the evaluation episodes (runs/NAME/eval.npz) of several 
 side, one column per run (or per group of runs). Every run is evaluated on the same seeded episodes
 (training/metrics.py, EVAL_SEED), so the columns differ only in the model and its env settings.
 Run with: python viz/compare_eval.py --names RUN ... [--labels LABEL ...] [--out OUT]
-(RUN:TAG reads runs/RUN/eval_TAG.npz, a re-evaluation from training/evaluate_run.py, instead of eval.npz)
+(RUN:TAG reads runs/RUN/eval_TAG.npz, a re-evaluation from training/evaluate_run.py, instead of eval.npz;
+the title says whether PPO's actions were the mean (eval.npz) or sampled (evaluate_run.py --sampled))
 (saves figures/compare_OUT_eval.png, next to compare_training.py's compare_OUT.png)
 
 Runs given the same label are seeds of one setting, and the seed is the unit of analysis: the dots are
@@ -25,6 +26,7 @@ import os
 
 import matplotlib.pyplot as plt
 import numpy as np
+import yaml
 from matplotlib.lines import Line2D
 
 from training.train_ppo import RUNS_DIR
@@ -54,6 +56,19 @@ def load_eval(name):
         policy, metric = key.split("/", 1)
         evals.setdefault(policy, {})[metric] = data[key]
     return evals
+
+
+def eval_actions(name):
+    """
+    "deterministic" or "sampled": how PPO acted in the evaluation that load_eval(name) reads. eval.npz and
+    re-evaluations saved before evaluate_run.py recorded it are deterministic.
+    """
+    name, _, tag = name.partition(":")
+    path = os.path.join(RUNS_DIR, name, f"eval_{tag}.yaml")
+    if not tag or not os.path.exists(path):
+        return "deterministic"
+    with open(path) as file:
+        return yaml.safe_load(file).get("actions", "deterministic")
 
 
 def group_runs(names, labels):
@@ -112,7 +127,7 @@ def plot_group(ax, x, evals, key, rng):
     ax.hlines(random_mean, x - 0.35, x + 0.35, color=TEXT_MUTED, linestyles=":", linewidth=1.3, zorder=1)
 
 
-def plot_eval_comparison(groups, metrics=EVAL_METRICS, ncols=3):
+def plot_eval_comparison(groups, metrics=EVAL_METRICS, ncols=3, actions="deterministic"):
     """
     Figure comparing groups = {label: [eval of each seed]} (group_runs), one panel per metrics entry and
     one column per group: per-episode dots, per-seed means, mean ± standard error across seeds (over
@@ -154,7 +169,7 @@ def plot_eval_comparison(groups, metrics=EVAL_METRICS, ncols=3):
     handles += [Line2D([], [], marker="o", linestyle="none", color=TEXT, markersize=5, label=mean_label),
                 Line2D([], [], linestyle=":", color=TEXT_MUTED, label="random policy mean")]
     n_episodes = len(next(iter(groups.values()))[0]["ppo"]["time"])
-    fig.suptitle(f"Final models on the same {n_episodes} evaluation episodes (deterministic actions)")
+    fig.suptitle(f"Final models on the same {n_episodes} evaluation episodes ({actions} actions)")
     if len(metrics) < axes.size:   # legend in the first empty slot of the grid
         axes.flat[len(metrics)].legend(handles=handles, loc="center", frameon=False, fontsize=10)
         fig.tight_layout(rect=(0, 0, 1, 0.97))
@@ -178,7 +193,9 @@ if __name__ == "__main__":
 
     groups = group_runs(args.names, labels)
     has_wedge = any(WEDGE_METRIC[0] in e["ppo"] for evals in groups.values() for e in evals)
-    fig = plot_eval_comparison(groups, EVAL_METRICS + [WEDGE_METRIC] * has_wedge)
+    modes = sorted({eval_actions(name) for name in args.names})
+    actions = modes[0] if len(modes) == 1 else "mixed: " + " and ".join(modes)
+    fig = plot_eval_comparison(groups, EVAL_METRICS + [WEDGE_METRIC] * has_wedge, actions=actions)
     os.makedirs(FIGURES_DIR, exist_ok=True)
     path = FIGURES_DIR / f"compare_{args.out}_eval.png"
     fig.savefig(path, dpi=150)

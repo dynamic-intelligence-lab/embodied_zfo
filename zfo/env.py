@@ -59,6 +59,12 @@ class ZebrafishEnv(gym.Env):
     observe_wall=True appends hit_wall to the internal state (default False): 1 if the last move pushed
     into a wall (the position was clipped, see movement.enforce_bounds), else 0 (and 0 after reset). A
     touch sense with no direction, so a blind agent can tell open water from being stuck at a wall.
+    observe_position=True appends the agent's (x, y) to the internal state, after hit_wall (default False):
+    world-frame position scaled to [-1, 1] about the arena center ((position - size / 2) / (size / 2);
+    in the circle arena, the unit disc). A place cue with no world-frame heading, so the agent can tell
+    where it is but not which way it faces.
+    observe_heading=True appends the world-frame heading as (cos(heading), sin(heading)), after (x, y)
+    (default False): with observe_position, enough to steer toward a place.
     eat_attempt_resets_cooldown=True makes a failed EAT cost something: an attempt restarts the cooldown
     whether or not it eats (default False: only a successful eat does, as in GridWorld).
     food_regrowth_interval (s, default None = off) grows food_per_regrowth pellets (default 1), placed
@@ -93,7 +99,8 @@ class ZebrafishEnv(gym.Env):
                  drive_n=2, drive_m=1, reward_mode="drive", glucose_range=GLUCOSE_RANGE,
                  in_range_reward_rate=IN_RANGE_REWARD_RATE, starvation_penalty=STARVATION_PENALTY,
                  reward_scale=None, obs_mode="nearest", n_nearest=1, sensing_range=None,
-                 observe_can_eat=True, observe_in_reach=True, observe_wall=False,
+                 observe_can_eat=True, observe_in_reach=True, observe_wall=False, observe_position=False,
+                 observe_heading=False,
                  eat_attempt_resets_cooldown=False,
                  eat_press_resets_cooldown=False, seed=None):
         super().__init__()
@@ -164,11 +171,15 @@ class ZebrafishEnv(gym.Env):
         self.observe_in_reach = observe_in_reach            # False: in_reach column left out of the food rows
         self.observe_wall = observe_wall                    # True: hit_wall (wall contact on the last move) observed
         self.hit_wall = False                               # whether the last move pushed into a wall
+        self.observe_position = observe_position            # True: (x, y) in arena coordinates observed
+        self.observe_heading = observe_heading              # True: world-frame (cos, sin) of the heading observed
 
         # ranges of the different actions
         self.action_space = spaces.Box(low=np.array([0.0, -1.0, 0.0], dtype=np.float32),
                                        high=np.array([1.0, 1.0, 1.0], dtype=np.float32))
-        obs_low = [0.0] + [0.0] * observe_can_eat + [0.0] * observe_wall   # glucose, can_eat, hit_wall
+        obs_low = ([0.0] + [0.0] * observe_can_eat + [0.0] * observe_wall   # glucose, can_eat, hit_wall
+                   + [-1.0, -1.0] * observe_position                        # x, y
+                   + [-1.0, -1.0] * observe_heading)                        # cos, sin of the heading
         if obs_mode == "nearest":
             obs_low += ([0.0, -1.0, -1.0] + [0.0] * observe_in_reach) * n_nearest   # proximity, cos, sin, in_reach per pellet
         # observation_space maps the range of all possible observations
@@ -301,11 +312,14 @@ class ZebrafishEnv(gym.Env):
 
     def _get_obs(self):
         """
-        Internal state [glucose, can_eat, hit_wall], then (obs_mode="nearest") the flattened (n_nearest, 4)
-        food sensor, without the flags that observe_can_eat / observe_in_reach / observe_wall leave out.
+        Internal state [glucose, can_eat, hit_wall, x, y, cos(heading), sin(heading)], then
+        (obs_mode="nearest") the flattened (n_nearest, 4) food sensor, without the columns that
+        observe_can_eat / observe_in_reach / observe_wall / observe_position / observe_heading leave out.
         """
         internal = ([self.glucose / self.glucose_max] + [float(self.can_eat())] * self.observe_can_eat
-                    + [float(self.hit_wall)] * self.observe_wall)
+                    + [float(self.hit_wall)] * self.observe_wall
+                    + list(self._scaled_position()) * self.observe_position
+                    + [math.cos(self.heading), math.sin(self.heading)] * self.observe_heading)
         if self.obs_mode == "internal":
             return np.array(internal, dtype=np.float32)
         food = nearest_food_observation(self.position, self.heading, self.arena.food_positions,
@@ -313,6 +327,14 @@ class ZebrafishEnv(gym.Env):
         if not self.observe_in_reach:
             food = food[:, :3]                              # drop the in_reach column
         return np.concatenate([internal, food.ravel()]).astype(np.float32)
+
+    def _scaled_position(self):
+        """
+        The agent's position scaled to [-1, 1] per axis about the arena center (circle arena: inside the
+        unit disc), for the observe_position input.
+        """
+        half_size = np.asarray(self.arena.size, dtype=float) / 2
+        return np.clip((self.position - half_size) / half_size, -1.0, 1.0)
 
     def _get_info(self):
         """

@@ -188,15 +188,17 @@ def summarize(per_episode, skip=("seed", "timestep", "env")):
     return summary
 
 
-def ppo_policy(model):
+def ppo_policy(model, deterministic=True):
     """
-    Deterministic (mean) PPO action, in [-1, 1]; evaluate it on make_ppo_env.
-    
+    PPO action, in [-1, 1]; evaluate it on make_ppo_env.
+
     PPO policies return a Gaussian over actions; during training, actions are sampled from it.
-    But during evaluation, we just want the mean of the Gaussian (deterministic=True), which represents
-    the policy's best guess of what to do in that state.
+    deterministic=True (default, eval.npz) takes the mean of the Gaussian, the policy's best guess of what
+    to do in that state; deterministic=False samples, as in training (seed the draws with
+    model.set_random_seed for a reproducible evaluation). The two can differ a lot: a mean just below
+    EAT_THRESHOLD never eats, while samples from it often do.
     """
-    return lambda env, obs: model.predict(obs, deterministic=True)[0]
+    return lambda env, obs: model.predict(obs, deterministic=deterministic)[0]
 
 
 def print_comparison(rows):

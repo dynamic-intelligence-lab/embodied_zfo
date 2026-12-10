@@ -1,0 +1,8 @@
+base: sense15_wedge_xy.yaml
+
+# Food-rich wedge with a place cue and a compass: as sense15_wedge_xy, plus the agent's world-frame heading
+# as (cos, sin). With position and heading the agent can steer toward the wedge, not only recognize being in
+# it (still no memory). Question: does the wedge occupancy stay above its area fraction on uniform food
+# (training/evaluate_run.py --tag uniform), i.e. place preference?
+env:
+  observe_heading: true

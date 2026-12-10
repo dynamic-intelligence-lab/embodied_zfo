@@ -20,6 +20,8 @@ env:
   observe_can_eat: false               # eating cooldown has passed
   observe_in_reach: false              # a pellet is within the eat radius and mouth cone
   observe_wall: true                  # the last move pushed into a wall
+  observe_position: false              # the agent's (x, y), scaled to [-1, 1] about the arena center
+  observe_heading: false               # the agent's world-frame heading as (cos, sin)
   # what a failed EAT costs: both false = free; attempt = a press with the cooldown passed restarts it,
   # eaten or not; press = every press restarts it, even during the cooldown
   eat_attempt_resets_cooldown: true

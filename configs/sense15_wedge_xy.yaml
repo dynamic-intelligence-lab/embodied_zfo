@@ -1,0 +1,8 @@
+base: sense15_wedge.yaml
+
+# Food-rich wedge with a place cue: as sense15_wedge, plus the agent's (x, y) position (world frame, scaled
+# to [-1, 1] about the arena center) in the observation. No world-frame heading and no memory, so the agent
+# can tell where it is but not which way it faces. Question: does the wedge occupancy stay above its area
+# fraction when the food is made uniform (training/evaluate_run.py --tag uniform), i.e. place preference?
+env:
+  observe_position: true

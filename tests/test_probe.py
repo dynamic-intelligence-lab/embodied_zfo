@@ -53,6 +53,34 @@ def test_probe_includes_wall_flag():
     assert np.allclose(probe[0], base._get_obs(), atol=1e-6)
 
 
+def test_probe_includes_position():
+    # pellet 10 away at 45 deg, agent off-center; columns [glucose, can_eat, x, y, food...]
+    env = make_ppo_env(observe_position=True)
+    env.reset(seed=0)
+    base = env.unwrapped
+    base.position, base.heading = np.array([30.0, 70.0]), 0.0
+    base.arena.food_positions = base.position + 10.0 * np.array([[math.cos(math.pi / 4), math.sin(math.pi / 4)]])
+    probe = probe_observations(env, base.glucose, can_eat=float(base.can_eat()), x=-0.4, y=0.4,
+                               proximity=1 - 10.0 / base.sensing_range, bearing=math.pi / 4)
+    assert probe.shape == (1, 8)
+    assert np.allclose(probe[0], base._get_obs(), atol=1e-6)
+
+
+def test_probe_includes_heading():
+    # as test_probe_includes_position, agent facing 120 deg; the pellet's bearing is relative to that
+    env = make_ppo_env(observe_position=True, observe_heading=True)
+    env.reset(seed=0)
+    base = env.unwrapped
+    base.position, base.heading = np.array([30.0, 70.0]), math.radians(120)
+    angle = base.heading + math.pi / 4
+    base.arena.food_positions = base.position + 10.0 * np.array([[math.cos(angle), math.sin(angle)]])
+    probe = probe_observations(env, base.glucose, can_eat=float(base.can_eat()), x=-0.4, y=0.4,
+                               heading=math.radians(120), proximity=1 - 10.0 / base.sensing_range,
+                               bearing=math.pi / 4)
+    assert probe.shape == (1, 10)
+    assert np.allclose(probe[0], base._get_obs(), atol=1e-6)
+
+
 def test_probe_observations_broadcast_a_sweep():
     env = make_ppo_env()
     obs = probe_observations(env, np.linspace(0, 100, 7), proximity=0.5)

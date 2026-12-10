@@ -197,3 +197,21 @@ def test_in_wedge_time_from_the_env():
         infos += [env.step(np.zeros(3))[4] for _ in range(round(seconds / env.dt))]
     m = episode_metrics(infos, env.dt, env.glucose_target, 5.0, env.eat_cooldown)
     assert math.isclose(m["in_wedge_time"], 3.0)
+
+
+def test_ppo_policy_mean_or_sampled_actions():
+    # an untrained model: the mean action repeats, samples vary, and seeded samples reproduce
+    from stable_baselines3 import PPO
+    from training.metrics import ppo_policy
+    from training.train_ppo import make_ppo_env
+    env = make_ppo_env()
+    obs = env.reset(seed=0)[0]
+    model = PPO("MlpPolicy", env, seed=0, device="cpu")
+    mean = ppo_policy(model)
+    assert np.array_equal(mean(env, obs), mean(env, obs))
+    sampled = ppo_policy(model, deterministic=False)
+    model.set_random_seed(1)
+    first = [sampled(env, obs) for _ in range(3)]
+    assert not np.array_equal(first[0], first[1])
+    model.set_random_seed(1)
+    assert np.array_equal(first, [sampled(env, obs) for _ in range(3)])
