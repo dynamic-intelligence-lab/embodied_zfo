@@ -408,3 +408,19 @@ def test_food_wedge_grows_pellets_in_the_wedge_without_a_cap():
         env.step(np.zeros(3))              # idle: 30 s, nothing eaten
     assert env.arena.num_food == 30
     assert in_wedge(env.arena.food_positions, np.array([50.0, 50.0]), (0.0, math.pi / 2)).all()
+
+
+def test_reset_options_set_the_start():
+    env = ZebrafishEnv(glucose_start=(20.0, 80.0))
+    _, info = env.reset(seed=4, options={"position": (30.0, 40.0), "heading": 3 * math.pi, "glucose": 33.0})
+    assert np.array_equal(info["position"], [30.0, 40.0]) and info["glucose"] == 33.0
+    assert math.isclose(abs(info["heading"]), math.pi)              # wrapped
+    assert np.linalg.norm(env.arena.food_positions - [30.0, 40.0], axis=1).min() >= env.arena.food_min_distance
+
+
+def test_reset_heading_and_glucose_options_do_not_change_the_arena():
+    plain, placed = ZebrafishEnv(glucose_start=(20.0, 80.0)), ZebrafishEnv(glucose_start=(20.0, 80.0))
+    plain.reset(seed=4)
+    placed.reset(seed=4, options={"heading": 1.0, "glucose": 33.0})
+    assert np.array_equal(plain.position, placed.position)
+    assert np.array_equal(plain.arena.food_positions, placed.arena.food_positions)

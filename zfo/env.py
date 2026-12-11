@@ -37,7 +37,7 @@ from zfo.metabolism import (GLUCOSE_HALF_LIFE, GLUCOSE_MAX, GLUCOSE_RANGE, GLUCO
                         INTAKE_AMOUNT, MOVE_COST_EXPONENT, MOVE_COST_RATE, STARVATION_PENALTY,
                         STARVATION_THRESHOLD, TURN_COST_RATE, decay_rate_from_half_life, drive, drive_reward,
                         range_reward, update_glucose)
-from zfo.movement import circle_geometry, step_pose
+from zfo.movement import circle_geometry, step_pose, wrap_angle
 from zfo.sensing import nearest_food_observation
 
 EAT_COOLDOWN = 0.5    # s; minimum time between successful eats (handling time; placeholder)
@@ -193,14 +193,24 @@ class ZebrafishEnv(gym.Env):
         """
         Start a new episode: empty arena -> place agent -> spawn food away from it (GridWorld's order).
         Only re-seeds if a seed is given; otherwise continues the existing random stream.
+        options may set the start: "position" ((x, y), arena units), "heading" (rad), "glucose". Each
+        replaces the random draw after it is made; the food then avoids the given position, so a given
+        position can change the food (rejection sampling), while heading and glucose change nothing else.
         """
         super().reset(seed=seed)
+        options = options or {}
         self.arena.reset(seed)
         self.position = self.arena.random_position(margin=self.start_margin) # random starting position
         self.heading = float(self.arena.np_random.uniform(-math.pi, math.pi)) # random starting heading
+        if "position" in options:
+            self.position = np.array(options["position"], dtype=float)
+        if "heading" in options:
+            self.heading = float(wrap_angle(options["heading"]))
         self.arena.spawn_food(avoid=self.position)
 
         self.glucose = self._initial_glucose()          # drawn after food, so positions match a fixed start (comparing fixed starting glucose vs. random)
+        if "glucose" in options:
+            self.glucose = float(options["glucose"])
         self.time_since_last_eat = self.eat_cooldown    # first eat is allowed immediately
         self.hit_wall = False                           # no move yet
         self.step_count = 0
