@@ -73,3 +73,11 @@ def test_does_not_mutate_inputs():
     before = food.copy()
     food_in_reach(AGENT, 0.0, food, EAT_RADIUS, mouth_angle=math.radians(90))
     assert np.array_equal(food, before)
+
+
+def test_torus_pellet_across_the_edge_is_in_reach():
+    agent, food = np.array([99.5, 50.0]), np.array([[0.5, 50.0]])  # 1 unit ahead across the right edge
+    assert nearest_food_in_reach(agent, 0.0, food, EAT_RADIUS, math.radians(90)) is None
+    assert nearest_food_in_reach(agent, 0.0, food, EAT_RADIUS, math.radians(90), period=(100.0, 100.0)) == 0
+    # facing away (-x) puts it behind the mouth
+    assert nearest_food_in_reach(agent, math.pi, food, EAT_RADIUS, math.radians(90), period=(100.0, 100.0)) is None

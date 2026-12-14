@@ -424,3 +424,25 @@ def test_reset_heading_and_glucose_options_do_not_change_the_arena():
     placed.reset(seed=4, options={"heading": 1.0, "glucose": 33.0})
     assert np.array_equal(plain.position, placed.position)
     assert np.array_equal(plain.arena.food_positions, placed.arena.food_positions)
+
+
+def test_torus_arena_wraps_the_agent_and_eats_across_the_edge():
+    env = ZebrafishEnv(arena_shape="torus", observe_wall=True, observe_can_eat=False, seed=0)
+    check_env(env, skip_render_check=True)
+    env.reset(seed=0)
+    assert np.isclose(env.sensing_range, np.hypot(50.0, 50.0))  # default: half the diagonal, sees everything
+    env.position, env.heading = np.array([99.5, 50.0]), 0.0
+    env.arena.food_positions = np.array([[0.5, 50.0]])         # 1 unit ahead across the right edge
+    obs, *_ = env.step(EAT)
+    assert env.total_eaten == 1
+    # swimming straight never touches a wall: it comes out at the opposite edge
+    env.arena.food_positions = np.zeros((0, 2))
+    xs = []
+    for _ in range(150):                                       # 150 units at full speed: crosses the box
+        obs, _, terminated, truncated, info = env.step([1.0, 0.0, 0.0])
+        assert not info["hit_wall"] and obs[1] == 0.0          # [glucose, hit_wall, food...]
+        assert 0.0 <= info["position"][0] <= 100.0 and np.isclose(info["position"][1], 50.0)
+        xs.append(info["position"][0])
+        if terminated or truncated:
+            break
+    assert np.any(np.diff(xs) < -50.0)                         # wrapped at least once

@@ -47,8 +47,10 @@ EAT_THRESHOLD = 0.5   # eat_cmd above this counts as choosing EAT
 class ZebrafishEnv(gym.Env):
     """
     Action: Box([0, -1, 0], [1, 1, 1]) = (move_cmd, turn_cmd, eat_cmd); out-of-range values are clipped.
-    Arena: arena_shape "rectangle" (default, arena_size = (width, height)) or "circle" (the disc inscribed
-    in arena_size, which must be square: diameter = arena_size[0]); see Arena.
+    Arena: arena_shape "rectangle" (default, arena_size = (width, height)), "circle" (the disc inscribed
+    in arena_size, which must be square: diameter = arena_size[0]) or "torus" (the rectangle with periodic
+    edges instead of walls: swimming out of one edge enters at the opposite one, and eating and sensing
+    use the shortest distance across the edges; start_margin is not used); see Arena.
     Observation: internal state [glucose / glucose_max, can_eat], where can_eat = 1 once the eating
     cooldown has passed, followed by what the agent senses (obs_mode):
      - "nearest":  for each of the n_nearest nearest pellets within sensing_range,
@@ -59,9 +61,11 @@ class ZebrafishEnv(gym.Env):
     observe_wall=True appends hit_wall to the internal state (default False): 1 if the last move pushed
     into a wall (the position was clipped, see movement.enforce_bounds), else 0 (and 0 after reset). A
     touch sense with no direction, so a blind agent can tell open water from being stuck at a wall.
+    Always 0 in the torus arena (no walls).
     observe_position=True appends the agent's (x, y) to the internal state, after hit_wall (default False):
     world-frame position scaled to [-1, 1] about the arena center ((position - size / 2) / (size / 2);
-    in the circle arena, the unit disc). A place cue with no world-frame heading, so the agent can tell
+    in the circle arena, the unit disc; in the torus it jumps from 1 to -1 when the agent crosses an edge).
+    A place cue with no world-frame heading, so the agent can tell
     where it is but not which way it faces.
     observe_heading=True appends the world-frame heading as (cos(heading), sin(heading)), after (x, y)
     (default False): with observe_position, enough to steer toward a place.
@@ -165,7 +169,7 @@ class ZebrafishEnv(gym.Env):
             raise ValueError(f"obs_mode must be 'nearest' or 'internal', got {obs_mode!r}")
         self.obs_mode = obs_mode
         self.n_nearest = n_nearest                          # pellets sensed (k)
-        self.sensing_range = (self.arena.max_distance       # default: the arena diagonal (circle: diameter), sees everything
+        self.sensing_range = (self.arena.max_distance       # default: the arena diagonal (circle: diameter; torus: half diagonal), sees everything
                               if sensing_range is None else sensing_range)
         self.observe_can_eat = observe_can_eat              # False: cooldown flag left out of the observation
         self.observe_in_reach = observe_in_reach            # False: in_reach column left out of the food rows
@@ -226,7 +230,8 @@ class ZebrafishEnv(gym.Env):
         # what the agent observed when it chose this action (can_eat, in_reach), recorded before eating
         eat_ready = self.can_eat() # can_eat() checks eating cooldown
         food_in_reach = nearest_food_in_reach( # checks whether food is in mouth cone at the start of the step, before eating
-            self.position, self.heading, self.arena.food_positions, self.eat_radius, self.mouth_angle) is not None
+            self.position, self.heading, self.arena.food_positions, self.eat_radius, self.mouth_angle,
+            self.arena.period) is not None
         n_eaten = self._try_eat(eat_cmd)
 
         # 2. move
@@ -294,7 +299,8 @@ class ZebrafishEnv(gym.Env):
         if not ready:                # a press during the cooldown (free unless eat_press_resets_cooldown)
             return 0
         food_index = nearest_food_in_reach(
-            self.position, self.heading, self.arena.food_positions, self.eat_radius, self.mouth_angle)
+            self.position, self.heading, self.arena.food_positions, self.eat_radius, self.mouth_angle,
+            self.arena.period)
         if food_index is None: # no food in reach
             return 0
         # successful eat
@@ -333,7 +339,8 @@ class ZebrafishEnv(gym.Env):
         if self.obs_mode == "internal":
             return np.array(internal, dtype=np.float32)
         food = nearest_food_observation(self.position, self.heading, self.arena.food_positions,
-                                        self.n_nearest, self.sensing_range, self.eat_radius, self.mouth_angle)
+                                        self.n_nearest, self.sensing_range, self.eat_radius, self.mouth_angle,
+                                        self.arena.period)
         if not self.observe_in_reach:
             food = food[:, :3]                              # drop the in_reach column
         return np.concatenate([internal, food.ravel()]).astype(np.float32)

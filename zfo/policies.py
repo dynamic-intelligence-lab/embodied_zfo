@@ -8,7 +8,7 @@ import math
 
 import numpy as np
 
-from zfo.movement import wrap_angle
+from zfo.movement import displacement, wrap_angle
 
 
 def forage_action(env):
@@ -23,7 +23,7 @@ def forage_action(env):
     food = env.arena.food_positions
     if not hungry or len(food) == 0:
         return [0.3, 0.1, 0.0]                      # sated: slow cruise, ignore food
-    offsets = food - env.position
+    offsets = displacement(env.position, food, env.arena.period)   # the short way round in a torus
     distances = np.linalg.norm(offsets, axis=1)
     target = offsets[np.argmin(distances)]
     heading_error = wrap_angle(math.atan2(target[1], target[0]) - env.heading)

@@ -24,7 +24,7 @@ from matplotlib.collections import LineCollection
 from matplotlib.patches import Circle, Wedge
 
 from viz.style import (AGENT, EAT_MARK, FIGURES_DIR, FOOD, SURFACE, TEXT, TEXT_MUTED, TURN,
-                       style_trace)
+                       style_trace, trail_segments)
 from zfo.env import ZebrafishEnv
 from zfo.policies import forage_action
 
@@ -158,7 +158,7 @@ def main():
 
         food.set_offsets(frame["food"] if len(frame["food"]) else np.zeros((0, 2)))
         points = np.array([f["position"] for f in frames[max(0, i - TRAIL):i + 1]])
-        trail.set_segments(np.stack([points[:-1], points[1:]], axis=1) if len(points) > 1 else [])
+        trail.set_segments(trail_segments(points, env.arena.period))
         cone.set_center((x, y))
         cone.set_theta1(heading_deg - half_mouth)
         cone.set_theta2(heading_deg + half_mouth)

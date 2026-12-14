@@ -97,3 +97,14 @@ def test_does_not_mutate_inputs():
     before = food.copy()
     sense(food, k=2)
     assert np.array_equal(food, before)
+
+
+def test_torus_senses_food_the_short_way_round():
+    agent, food = np.array([95.0, 50.0]), np.array([[5.0, 50.0], [80.0, 50.0]])
+    # walls: the pellet at x=5 is 90 away (behind, out of a range of 20), the one at 80 is 15 behind
+    obs = nearest_food_observation(agent, 0.0, food, 2, 20.0, EAT_RADIUS, MOUTH)
+    assert np.allclose(obs[0, :3], [0.25, -1.0, 0.0]) and np.all(obs[1] == 0)
+    # torus: x=5 is 10 ahead across the edge, nearest; x=80 still 15 behind
+    obs = nearest_food_observation(agent, 0.0, food, 2, 20.0, EAT_RADIUS, MOUTH, period=(100.0, 100.0))
+    assert np.allclose(obs[:, :3], [[0.5, 1.0, 0.0], [0.25, -1.0, 0.0]], atol=1e-12)
+    assert np.allclose(egocentric_bearing(agent, math.pi / 2, food[:1], (100.0, 100.0)), [-math.pi / 2])

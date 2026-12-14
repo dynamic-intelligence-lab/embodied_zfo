@@ -10,7 +10,9 @@ return a new pose instead of mutating an agent object.
 Conventions:
  - position is an np.array([x, y]) in arena units (e.g. cm); the arena spans
    [0, width] x [0, height] ; says where the agent is in the arena. A "circle" arena is the disc
-   inscribed in that box (center (width / 2, height / 2), diameter width; needs width == height)
+   inscribed in that box (center (width / 2, height / 2), diameter width; needs width == height).
+   A "torus" arena is the box with periodic edges and no walls: leaving through one edge enters
+   through the opposite one, and distances are measured the short way round (displacement)
  - heading is in radians, 0 points along +x, positive turns counterclockwise,
    always wrapped to [-pi, pi] ; says which way the agent is facing
    -- wrapping to [-pi, pi] ensures a consistent representation of the same heading
@@ -21,7 +23,7 @@ Conventions:
 
 import numpy as np
 
-ARENA_SHAPES = ("rectangle", "circle")
+ARENA_SHAPES = ("rectangle", "circle", "torus")
 
 
 def wrap_angle(theta):
@@ -63,6 +65,19 @@ def circle_geometry(arena_size):
     return np.array([width / 2.0, height / 2.0]), min(width, height) / 2.0
 
 
+def displacement(origin, points, period=None):
+    """
+    Vectors from origin (an (x, y)) to points (an (x, y) or (N, 2) array): points - origin, or, with
+    period = (width, height) (a torus arena), the shortest such vector across the periodic edges (each
+    component wrapped to [-period / 2, period / 2)). Returns an array of points' shape.
+    """
+    delta = np.asarray(points, dtype=float) - np.asarray(origin, dtype=float)
+    if period is None:
+        return delta
+    period = np.asarray(period, dtype=float)
+    return np.mod(delta + period / 2, period) - period / 2
+
+
 def enforce_bounds(position, arena_size, body_radius=0.0, shape="rectangle"):
     """
     Clip position so the agent's body stays inside the arena.
@@ -70,8 +85,12 @@ def enforce_bounds(position, arena_size, body_radius=0.0, shape="rectangle"):
      - "rectangle": each axis is clipped separately
      - "circle": a position past the wall is pulled radially back onto it (center distance
        radius - body_radius), which keeps the motion along the wall, so the agent slides around it
+     - "torus": no walls; a position past an edge is wrapped into the box (x mod width, y mod height),
+       so the agent comes out at the opposite edge; body_radius is not used and hit_wall is always False
     Returns (clipped_position, hit_wall).
     """
+    if shape == "torus":
+        return np.mod(np.asarray(position, dtype=float), np.asarray(arena_size, dtype=float)), False
     if shape == "circle":
         center, radius = circle_geometry(arena_size)
         offset = np.asarray(position, dtype=float) - center
@@ -92,7 +111,7 @@ def step_pose(position, heading, move_cmd, turn_cmd, max_speed, max_turn_rate, d
               arena_size, body_radius=0.0, shape="rectangle"):
     """
     Advance the pose by one step: propose a move from the commands, then enforce walls (arena shape:
-    "rectangle" or "circle", see enforce_bounds).
+    "rectangle", "circle" or "torus" (wraps instead), see enforce_bounds).
     Heading is always updated, even when the wall blocks the position (agent can turn in place).
     Returns (new_position, new_heading, hit_wall).
     """

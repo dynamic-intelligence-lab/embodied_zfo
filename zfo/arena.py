@@ -1,8 +1,8 @@
 """
 Continuous 2D arena: the space the agent moves in, and the food in it.
 
-Simplified port of wef's Arena (arena.py): a fixed-size rectangle (default) or circle with walls
-and uniformly placed food pellets, with optional regrowth (food_per_regrowth pellets, default 1, every
+Simplified port of wef's Arena (arena.py): a fixed-size rectangle (default) or circle with walls, or a
+torus (the rectangle with periodic edges instead of walls), and uniformly placed food pellets, with optional regrowth (food_per_regrowth pellets, default 1, every
 food_regrowth_interval seconds, placed uniformly, up to max_food), without wef's food patches, drift,
 decay or randomized size.
 Food-rich wedge (circle only, off by default): food_wedge = (start, end) angles (rad, from the arena
@@ -26,7 +26,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 from matplotlib.patches import Wedge
 
-from zfo.movement import check_arena_shape, circle_geometry, enforce_bounds
+from zfo.movement import check_arena_shape, circle_geometry, displacement, enforce_bounds
 
 
 def in_wedge(points, center, wedge):
@@ -56,7 +56,9 @@ class Arena:
     """
     Arena in the box [0, width] x [0, height] (arena units, e.g. cm), holding food pellets.
     shape "rectangle" (default): the whole box; "circle": the disc inscribed in it (square size,
-    diameter = width), centered at (width / 2, height / 2).
+    diameter = width), centered at (width / 2, height / 2); "torus": the whole box with periodic edges
+    and no walls (food_wall_margin and random_position's margin are not used, and distances to the
+    avoided point are taken the short way across the edges).
     """
 
     def __init__(self, size=(100.0, 100.0), n_food=20, food_wall_margin=2.0,
@@ -90,8 +92,18 @@ class Arena:
         return self.size[1]
 
     @property
+    def period(self):
+        """(width, height) for a torus (the period of its edges), None for an arena with walls."""
+        return self.size if self.shape == "torus" else None
+
+    @property
     def max_distance(self):
-        """The largest distance between two points of the arena: the diagonal, or a circle's diameter."""
+        """
+        The largest distance between two points of the arena: the diagonal, a circle's diameter, or for
+        a torus half the diagonal (no point is farther than that the short way round).
+        """
+        if self.shape == "torus":
+            return float(np.hypot(*self.size)) / 2
         return float(np.hypot(*self.size)) if self.shape == "rectangle" else self.width
 
     @property
@@ -133,7 +145,7 @@ class Arena:
             candidate = self.random_position(margin=self.food_wall_margin, in_wedge=region == "wedge")
             if region == "outside" and in_wedge(candidate, circle_geometry(self.size)[0], self.food_wedge):
                 continue
-            if avoid is not None and np.linalg.norm(candidate - avoid) < self.food_min_distance:
+            if avoid is not None and np.linalg.norm(displacement(avoid, candidate, self.period)) < self.food_min_distance:
                 continue
             positions = np.vstack([positions, candidate])
         if len(positions) >= n:
@@ -203,7 +215,7 @@ class Arena:
     def random_position(self, margin=0.0, in_wedge=False):
         """
         Uniformly sample a position at least margin away from every wall (e.g. an agent's start).
-        Rectangle: x, then y, uniform. Circle: uniform over the disc of radius radius - margin
+        Rectangle: x, then y, uniform. Torus: the same over the whole box (no walls, margin not used). Circle: uniform over the disc of radius radius - margin
         (radius sqrt(u), so the density is uniform in area), angle then radius; with in_wedge, uniform
         over the part of that disc inside food_wedge (angle drawn within it).
         """
@@ -212,13 +224,18 @@ class Arena:
             angle = self.np_random.uniform(*(self.food_wedge if in_wedge else (-np.pi, np.pi)))
             distance = (radius - margin) * np.sqrt(self.np_random.uniform())
             return center + distance * np.array([np.cos(angle), np.sin(angle)])
+        if self.shape == "torus":
+            margin = 0.0
         return np.array([
             self.np_random.uniform(margin, self.width - margin),
             self.np_random.uniform(margin, self.height - margin),
         ])
 
     def outline(self, **patch_kwargs):
-        """The wall as a matplotlib patch (Rectangle or Circle), e.g. to draw it or to clip artists to it."""
+        """
+        The wall as a matplotlib patch (Rectangle or Circle; a torus's box), e.g. to draw it or to clip
+        artists to it.
+        """
         if self.shape == "circle":
             center, radius = circle_geometry(self.size)
             return plt.Circle(center, radius, **patch_kwargs)
@@ -226,11 +243,13 @@ class Arena:
 
     def draw(self, ax, edgecolor="#52514e", food_color="#1baf7a"):
         """
-        Draw the arena walls and the current food on a matplotlib axis, and fit the view to them.
+        Draw the arena walls (a torus's periodic edges dashed) and the current food on a matplotlib axis,
+        and fit the view to them.
         Returns the food artist; to animate eating, call food_artist.set_offsets(arena.food_positions)
         each frame.
         """
-        ax.add_patch(self.outline(fill=False, edgecolor=edgecolor, linewidth=1.5))
+        ax.add_patch(self.outline(fill=False, edgecolor=edgecolor, linewidth=1.5,
+                                  linestyle="--" if self.shape == "torus" else "-"))
         if self.food_wedge is not None:   # the food-rich sector, shaded under everything else
             center, radius = circle_geometry(self.size)
             ax.add_patch(Wedge(center, radius, *np.degrees(self.food_wedge), facecolor=food_color, alpha=0.08,

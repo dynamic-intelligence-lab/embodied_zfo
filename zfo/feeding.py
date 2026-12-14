@@ -12,18 +12,20 @@ food positions as arguments and do not change anything.
 
 import numpy as np
 
-from zfo.movement import wrap_angle
+from zfo.movement import displacement, wrap_angle
 
 
-def food_in_reach(position, heading, food_positions, eat_radius, mouth_angle=None):
+def food_in_reach(position, heading, food_positions, eat_radius, mouth_angle=None, period=None):
     """
     Indices into food_positions of the pellets the agent could eat, nearest first.
     A pellet is in reach if its center is within eat_radius of the agent's center and, when
     mouth_angle (radians, full width of the cone) is given, within mouth_angle / 2 of the heading.
+    period = (width, height) for a torus arena: offsets are taken the short way across its edges
+    (movement.displacement); None (walls) uses plain differences.
     Returns an int array, empty if nothing is in reach.
     """
     food_positions = np.asarray(food_positions, dtype=float).reshape(-1, 2)
-    offsets = food_positions - np.asarray(position, dtype=float) # offsets are arrows to each pellet from the agent
+    offsets = displacement(position, food_positions, period) # offsets are arrows to each pellet from the agent
     distances = np.linalg.norm(offsets, axis=1) # get length of arrow to each pellet
     in_reach = distances < eat_radius # checks pellets that are within radius
 
@@ -37,9 +39,10 @@ def food_in_reach(position, heading, food_positions, eat_radius, mouth_angle=Non
     return indices[np.argsort(distances[indices], kind="stable")]
 
 
-def nearest_food_in_reach(position, heading, food_positions, eat_radius, mouth_angle=None):
+def nearest_food_in_reach(position, heading, food_positions, eat_radius, mouth_angle=None, period=None):
     """
     Index of the single pellet an EAT action would take (the nearest one in reach), or None.
+    period: see food_in_reach.
     """
-    indices = food_in_reach(position, heading, food_positions, eat_radius, mouth_angle)
+    indices = food_in_reach(position, heading, food_positions, eat_radius, mouth_angle, period)
     return int(indices[0]) if len(indices) else None

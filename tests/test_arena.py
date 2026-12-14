@@ -235,3 +235,17 @@ def test_reset_restarts_wedge_clock():
         arena.regrow_food(0.1)             # 9.5 s: no tick yet
     arena.reset()
     assert sum(arena.regrow_food(0.1) for _ in range(95)) == 0
+
+
+def test_torus_food_fills_the_box_and_avoids_the_agent_across_the_edge():
+    arena = Arena(shape="torus", n_food=2000, food_min_distance=10.0, seed=0)
+    assert arena.period == (100.0, 100.0) and Arena().period is None
+    assert np.isclose(arena.max_distance, np.hypot(50.0, 50.0))   # half the diagonal
+    agent = np.array([1.0, 1.0])                                 # near a corner: the avoided disc wraps
+    arena.spawn_food(avoid=agent)
+    food = arena.food_positions
+    assert np.all((food >= 0.0) & (food <= 100.0))
+    assert food.min() < 2.0 and food.max() > 98.0                # no wall margin
+    offsets = np.mod(food - agent + 50.0, 100.0) - 50.0
+    assert np.linalg.norm(offsets, axis=1).min() >= 10.0
+    assert not np.any(np.all(food > 95.0, axis=1))              # that corner is within 10 of the agent (8.5 at most)

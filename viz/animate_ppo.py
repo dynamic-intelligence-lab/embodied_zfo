@@ -36,7 +36,8 @@ from training.metrics import EVAL_SEED, episode_metrics
 from training.probe import eat_probability, policy_gaussian
 from training.evaluate_run import eval_env_kwargs
 from training.train_ppo import RUNS_DIR, load_env_kwargs, make_ppo_env
-from viz.style import AGENT, EAT_MARK, FIGURES_DIR, FOOD, SURFACE, TEXT, TEXT_MUTED, TURN, style_trace
+from viz.style import (AGENT, EAT_MARK, FIGURES_DIR, FOOD, SURFACE, TEXT, TEXT_MUTED, TURN, style_trace,
+                       trail_segments)
 
 FPS = 30              # 3x real time at dt = 0.1
 TRAIL = 50            # past steps shown behind the agent
@@ -206,7 +207,7 @@ def make_animation(model, name, seed, sampled=False, env_kwargs=None, tag=None):
 
         food.set_offsets(frame["food"] if len(frame["food"]) else np.zeros((0, 2)))
         points = np.array([f["position"] for f in frames[max(0, i - TRAIL):i + 1]])
-        trail.set_segments(np.stack([points[:-1], points[1:]], axis=1) if len(points) > 1 else [])
+        trail.set_segments(trail_segments(points, env.arena.period))
         cone.set_center((x, y))
         cone.set_theta1(heading_deg - half_mouth)
         cone.set_theta2(heading_deg + half_mouth)

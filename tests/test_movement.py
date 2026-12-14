@@ -8,7 +8,7 @@ import math
 import numpy as np
 import pytest
 
-from zfo.movement import check_arena_shape, enforce_bounds, propose_pose, step_pose, wrap_angle
+from zfo.movement import check_arena_shape, displacement, enforce_bounds, propose_pose, step_pose, wrap_angle
 
 ARENA = (100.0, 100.0)
 CENTER = np.array([50.0, 50.0])
@@ -100,3 +100,22 @@ def test_check_arena_shape():
         check_arena_shape((100.0, 60.0), "circle")     # a circle needs a square box
     with pytest.raises(ValueError):
         check_arena_shape((100.0, 100.0), "hexagon")
+
+
+def test_torus_wraps_to_the_opposite_edge_without_a_wall_hit():
+    pos, hit_wall = enforce_bounds(np.array([101.5, -0.5]), ARENA, body_radius=1.0, shape="torus")
+    assert np.allclose(pos, [1.5, 99.5])
+    assert not hit_wall
+    # swimming +x from just inside the right edge comes out at the left edge
+    pos, heading, hit_wall = step_pose(np.array([99.5, 50.0]), 0.0, 1.0, 0.0, MAX_SPEED, MAX_TURN, DT,
+                                       ARENA, shape="torus")
+    assert np.allclose(pos, [0.5, 50.0])
+    assert not hit_wall
+    check_arena_shape((100.0, 60.0), "torus")           # any box
+
+
+def test_displacement_takes_the_short_way_round_a_torus():
+    origin = np.array([99.0, 1.0])
+    points = np.array([[1.0, 99.0], [50.0, 1.0], [60.0, 1.0]])
+    assert np.allclose(displacement(origin, points), points - origin)           # walls: plain differences
+    assert np.allclose(displacement(origin, points, ARENA), [[2.0, -2.0], [-49.0, 0.0], [-39.0, 0.0]])
