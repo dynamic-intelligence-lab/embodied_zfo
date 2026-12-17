@@ -20,7 +20,7 @@ from matplotlib.animation import FFMpegWriter, FuncAnimation
 from matplotlib.collections import LineCollection
 from matplotlib.patches import Circle, Wedge
 
-from viz.style import AGENT, FIGURES_DIR, FOOD, SURFACE, TEXT, TEXT_MUTED, trail_segments
+from viz.style import AGENT, FIGURES_DIR, FOOD, SURFACE, TEXT, TEXT_MUTED, periodic_offsets, trail_segments
 from zfo.env import ZebrafishEnv
 from zfo.movement import displacement
 
@@ -71,12 +71,6 @@ def simulate(sensing_range=ENV_KWARGS["sensing_range"]):
         done = terminated or truncated
 
 
-def periodic_offsets(env):
-    """Shifts at which to draw copies of the agent: the box itself and its 8 periodic neighbours."""
-    w, h = env.arena.size
-    return np.array([(i * w, j * h) for i in (-1, 0, 1) for j in (-1, 0, 1)])
-
-
 def main(sensing_range=ENV_KWARGS["sensing_range"]):
     env, frames = simulate(sensing_range)
     fig, ax = plt.subplots(figsize=(6.2, 6.8), facecolor=SURFACE,
@@ -96,7 +90,7 @@ def main(sensing_range=ENV_KWARGS["sensing_range"]):
     trail = LineCollection([], linewidths=1.5, color=AGENT, alpha=0.35)
     ax.add_collection(trail)
     copies = []
-    for _ in periodic_offsets(env):                  # one set of agent artists per periodic copy
+    for _ in periodic_offsets(env.arena):                  # one set of agent artists per periodic copy
         copy = {"sensing": Circle((0, 0), env.sensing_range, facecolor=AGENT, edgecolor=AGENT, alpha=0.07,
                                   linewidth=1, zorder=1),
                 "cone": Wedge((0, 0), env.eat_radius, 0, 0, facecolor=AGENT, edgecolor=AGENT, alpha=0.25, zorder=3),
@@ -119,7 +113,7 @@ def main(sensing_range=ENV_KWARGS["sensing_range"]):
         food.set_offsets(frame["food"] if len(frame["food"]) else np.zeros((0, 2)))
         points = np.array([f["position"] for f in frames[max(0, i - TRAIL):i + 1]])
         trail.set_segments(trail_segments(points, env.arena.period))
-        for copy, shift in zip(copies, periodic_offsets(env)):
+        for copy, shift in zip(copies, periodic_offsets(env.arena)):
             x, y = frame["position"] + shift
             copy["sensing"].center = (x, y)
             copy["cone"].set_center((x, y))

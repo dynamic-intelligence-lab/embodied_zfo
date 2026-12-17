@@ -1,0 +1,6 @@
+# Circle arena with the food density of sense10_torus.yaml (2026-12-14): the circle's area is matched to the torus's
+# 100 x 100 box (diameter 2 * sqrt(10000 / pi) = 112.84), so n_food 15 and a pellet every 10 s give the same
+# density and food rate as the torus. Sensing range 10. Walls, so the wall flag stays on (default.yaml).
+env:
+  arena_size: [112.838, 112.838]
+  sensing_range: 10.0

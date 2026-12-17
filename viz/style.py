@@ -49,3 +49,14 @@ def trail_segments(points, period=None):
         jumps = np.abs(np.diff(points, axis=0))
         segments = segments[np.all(jumps < np.asarray(period, dtype=float) / 2, axis=1)]
     return segments
+
+
+def periodic_offsets(arena):
+    """
+    Shifts at which to draw copies of the agent so it shows on both sides of an edge: the box and its 8
+    periodic neighbours for a torus arena (clip the copies to arena.outline()), just (0, 0) otherwise.
+    """
+    if arena.period is None:
+        return np.zeros((1, 2))
+    w, h = arena.size
+    return np.array([(i * w, j * h) for i in (-1, 0, 1) for j in (-1, 0, 1)], dtype=float)

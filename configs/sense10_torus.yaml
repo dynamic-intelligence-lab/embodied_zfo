@@ -1,0 +1,7 @@
+# Torus arena (2026-12-14): the default 100 x 100 box with periodic edges instead of walls, sensing range 10.
+# Food as default.yaml (n_food 15, a pellet every 10 s): the torus has the box's full area, 1.27x the circle's,
+# so food density is ~21% lower than in the circle runs.
+env:
+  arena_shape: torus
+  observe_wall: false                  # no walls: the flag would always be 0
+  sensing_range: 10.0

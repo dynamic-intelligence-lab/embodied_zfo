@@ -16,6 +16,7 @@ as in training (sampler seeded with the episode seed, so the video is reproducib
 action misrepresents the policy (e.g. a press-cost run without can_eat, whose mean action holds EAT forever). The policy only sees the observation; env state is
 read for drawing only. The mouth cone is drawn darker while EAT is held and flashes on a successful eat.
 A faint disc around the agent shows its sensing range (only for runs with a range shorter than the arena).
+In a torus arena the agent (disc, cone, body) is drawn at its periodic copies too, so it shows on both sides of an edge.
 Notebooks use load_model, make_animation and save_animation directly (notebooks/ppo_analysis.ipynb).
 """
 
@@ -37,7 +38,7 @@ from training.probe import eat_probability, policy_gaussian
 from training.evaluate_run import eval_env_kwargs
 from training.train_ppo import RUNS_DIR, load_env_kwargs, make_ppo_env
 from viz.style import (AGENT, EAT_MARK, FIGURES_DIR, FOOD, SURFACE, TEXT, TEXT_MUTED, TURN, style_trace,
-                       trail_segments)
+                       periodic_offsets, trail_segments)
 
 FPS = 30              # 3x real time at dt = 0.1
 TRAIL = 50            # past steps shown behind the agent
@@ -107,6 +108,26 @@ def simulate(model, seed, env_kwargs=None, sampled=False):
     return base, frames, infos
 
 
+def _agent_artists(ax, env):
+    """
+    One copy of the agent's artists on the arena axis, clipped to the walls (a torus: its box):
+    (sensing disc, mouth cone, body, heading line). The sensing disc (pellets outside it give a zero
+    observation) is drawn only when the range is shorter than the arena's largest distance (the default
+    sees everything).
+    """
+    sensing = Circle((0, 0), env.sensing_range, facecolor=AGENT, edgecolor=AGENT, alpha=0.07, linewidth=1,
+                     zorder=1, visible=env.sensing_range < env.arena.max_distance)
+    cone = Wedge((0, 0), env.eat_radius, 0, 0, facecolor=AGENT, edgecolor=AGENT, zorder=3)
+    body = Circle((0, 0), env.body_radius, color=AGENT, zorder=4)
+    for patch in (sensing, cone, body):
+        ax.add_patch(patch)
+    (heading_line,) = ax.plot([], [], color=TEXT, linewidth=1.5, zorder=5)
+    clip = env.arena.outline(transform=ax.transData)
+    for artist in (sensing, cone, body, heading_line):
+        artist.set_clip_path(clip)
+    return sensing, cone, body, heading_line
+
+
 def load_model(name):
     """
     The trained PPO model saved in runs/NAME/model.zip.
@@ -150,17 +171,9 @@ def make_animation(model, name, seed, sampled=False, env_kwargs=None, tag=None):
     food = ax_arena.scatter([], [], s=30, color=FOOD, edgecolor="none", zorder=2)
     trail = LineCollection([], linewidths=1.5, color=AGENT, alpha=0.35)
     ax_arena.add_collection(trail)
-    cone = Wedge((0, 0), env.eat_radius, 0, 0, facecolor=AGENT, edgecolor=AGENT, zorder=3)
-    body = Circle((0, 0), env.body_radius, color=AGENT, zorder=4)
-    # sensing range: pellets outside this disc give a zero observation; drawn only when it is shorter than
-    # the arena's largest distance (the default sees everything), and clipped to the walls
-    sensing = Circle((0, 0), env.sensing_range, facecolor=AGENT, edgecolor=AGENT, alpha=0.07, linewidth=1,
-                     zorder=1, visible=env.sensing_range < env.arena.max_distance)
-    ax_arena.add_patch(sensing)
-    sensing.set_clip_path(env.arena.outline(transform=ax_arena.transData))
-    ax_arena.add_patch(cone)
-    ax_arena.add_patch(body)
-    (heading_line,) = ax_arena.plot([], [], color=TEXT, linewidth=1.5, zorder=5)
+    # agent artists, one set per periodic copy (a torus; otherwise one), each clipped to the walls / edges
+    shifts = periodic_offsets(env.arena)
+    agent_copies = [_agent_artists(ax_arena, env) for _ in shifts]
     status = ax_arena.text(0.0, -0.02, "", transform=ax_arena.transAxes, va="top", fontsize=9,
                            color=TEXT_MUTED, family="monospace")
 
@@ -208,15 +221,18 @@ def make_animation(model, name, seed, sampled=False, env_kwargs=None, tag=None):
         food.set_offsets(frame["food"] if len(frame["food"]) else np.zeros((0, 2)))
         points = np.array([f["position"] for f in frames[max(0, i - TRAIL):i + 1]])
         trail.set_segments(trail_segments(points, env.arena.period))
-        cone.set_center((x, y))
-        cone.set_theta1(heading_deg - half_mouth)
-        cone.set_theta2(heading_deg + half_mouth)
-        cone.set_alpha(CONE_ALPHA["eaten" if frame["eaten"] else "held" if frame["eat_held"] else "idle"])
-        body.center = (x, y)
-        sensing.center = (x, y)
-        tip = frame["position"] + 2.5 * env.body_radius * np.array([math.cos(frame["heading"]),
-                                                                    math.sin(frame["heading"])])
-        heading_line.set_data([x, tip[0]], [y, tip[1]])
+        direction = np.array([math.cos(frame["heading"]), math.sin(frame["heading"])])
+        cone_alpha = CONE_ALPHA["eaten" if frame["eaten"] else "held" if frame["eat_held"] else "idle"]
+        for (sensing, cone, body, heading_line), shift in zip(agent_copies, shifts):
+            cx, cy = x + shift[0], y + shift[1]
+            cone.set_center((cx, cy))
+            cone.set_theta1(heading_deg - half_mouth)
+            cone.set_theta2(heading_deg + half_mouth)
+            cone.set_alpha(cone_alpha)
+            body.center = (cx, cy)
+            sensing.center = (cx, cy)
+            tip = np.array([cx, cy]) + 2.5 * env.body_radius * direction
+            heading_line.set_data([cx, tip[0]], [cy, tip[1]])
         move_cmd, turn_cmd, _ = frame["action"]
         status.set_text(f"t={frame['t']:5.1f}s  glucose={frame['glucose']:5.1f}  food left={len(frame['food'])}\n"
                         f"move={move_cmd:4.2f}  turn={turn_cmd:+5.2f}  eat={'held' if frame['eat_held'] else '-   '}")
@@ -228,8 +244,8 @@ def make_animation(model, name, seed, sampled=False, env_kwargs=None, tag=None):
         eat_line.set_data(times[1:i + 1], eat_mean[1:i + 1])
         cursor_g.set_xdata([frame["t"], frame["t"]])
         cursor_c.set_xdata([frame["t"], frame["t"]])
-        return (sensing, food, trail, cone, body, heading_line, status, glucose_line, eat_marks, eat_line,
-                cursor_g, cursor_c)
+        return (food, trail, status, glucose_line, eat_marks, eat_line, cursor_g, cursor_c,
+                *[artist for copy in agent_copies for artist in copy])
 
     anim = FuncAnimation(fig, update, frames=len(frames), blit=True)
     return fig, anim, metrics
