@@ -1,0 +1,5 @@
+# MLP size on the torus (2026-12-17): sense10_torus with a 128x128 actor; learning rate swept with --set ppo.learning_rate.
+base: sense10_torus.yaml
+
+ppo:
+  net_arch: [128, 128]                 # actor hidden layers; the critic follows (critic_net_arch: null in default.yaml)

@@ -5,6 +5,7 @@ Sanity checks for env.py. Run with: pytest test_env.py
 import math
 
 import numpy as np
+import pytest
 from gymnasium.utils.env_checker import check_env
 
 from zfo.env import ZebrafishEnv
@@ -30,7 +31,9 @@ def test_passes_gymnasium_checker():
                    {"observe_can_eat": False, "observe_in_reach": False, "n_nearest": 2},
                    {"observe_wall": True}, {"observe_wall": True, "obs_mode": "internal"},
                    {"observe_position": True}, {"observe_position": True, "arena_shape": "circle"},
-                   {"observe_position": True, "observe_heading": True}, {"observe_heading": True}]:
+                   {"observe_position": True, "observe_heading": True}, {"observe_heading": True},
+                   {"observe_glucose": False}, {"observe_glucose": False, "arena_shape": "torus"},
+                   {"observe_glucose": False, "obs_mode": "internal"}]:
         check_env(ZebrafishEnv(**kwargs), skip_render_check=True)
 
 
@@ -125,6 +128,18 @@ def test_heading_input_is_the_world_frame_heading_after_position():
     obs = env.step([0.0, -1.0, 0.0])[0]                      # turns right by pi * dt
     assert np.allclose(obs[4:6], [math.cos(0.65 * math.pi), math.sin(0.65 * math.pi)], atol=1e-6)
     assert not ZebrafishEnv().observe_heading               # off by default
+
+
+def test_hidden_glucose_is_dropped_and_nothing_else_changes():
+    env = env_with_pellet_ahead(observe_glucose=False)
+    obs = env._get_obs()
+    assert obs.shape == (5,) and env.observation_space.contains(obs)
+    assert np.array_equal(obs, env_with_pellet_ahead()._get_obs()[1:])
+    env.glucose = 5.0                                       # glucose no longer reaches the observation
+    assert np.array_equal(env._get_obs(), obs)
+    assert ZebrafishEnv().observe_glucose                   # observed by default
+    with pytest.raises(ValueError):                         # internal mode with nothing internal: empty
+        ZebrafishEnv(obs_mode="internal", observe_glucose=False, observe_can_eat=False)
 
 
 def test_hidden_in_reach_is_dropped_for_every_sensed_pellet():

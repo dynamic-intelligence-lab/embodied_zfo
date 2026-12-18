@@ -1,0 +1,6 @@
+# Glucose ablation (2026-12-17): sense10_torus without the glucose input, so the agent senses only the nearest
+# pellet (proximity, cos, sin of the bearing) and cannot tell how hungry it is; reward and starvation are unchanged.
+base: sense10_torus.yaml
+
+env:
+  observe_glucose: false

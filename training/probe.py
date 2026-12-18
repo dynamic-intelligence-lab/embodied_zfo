@@ -31,8 +31,9 @@ def probe_observations(env, glucose, can_eat=1.0, proximity=0.0, bearing=0.0, in
     Not every combination occurs in the env: in_reach = 1 needs proximity > 1 - eat_radius / sensing_range
     and |bearing| < mouth_angle / 2, and "nothing sensed" is an all-zero food row (cos and sin both 0),
     which no bearing gives; for that, set the last 4 columns (3 with in_reach hidden) to 0.
-    Columns the env leaves out (observe_can_eat / observe_in_reach = False, observe_wall / observe_position /
-    observe_heading = False, the env default) are dropped, and their arguments ignored; then the column indices above shift.
+    Columns the env leaves out (observe_glucose / observe_can_eat / observe_in_reach = False, observe_wall /
+    observe_position / observe_heading = False, the env default) are dropped, and their arguments ignored; then the
+    column indices above shift.
     """
     if env.unwrapped.obs_mode != "nearest" or env.unwrapped.n_nearest != 1:
         raise ValueError("probe_observations assumes obs_mode='nearest' and n_nearest=1")
@@ -42,7 +43,7 @@ def probe_observations(env, glucose, can_eat=1.0, proximity=0.0, bearing=0.0, in
     unwrapped = env.unwrapped
     columns = [glucose / unwrapped.glucose_max, can_eat, hit_wall, x, y, np.cos(heading), np.sin(heading),
                proximity, np.cos(bearing), np.sin(bearing), in_reach]
-    observed = [True, unwrapped.observe_can_eat, unwrapped.observe_wall, unwrapped.observe_position,
+    observed = [unwrapped.observe_glucose, unwrapped.observe_can_eat, unwrapped.observe_wall, unwrapped.observe_position,
                 unwrapped.observe_position, unwrapped.observe_heading, unwrapped.observe_heading,
                 True, True, True, unwrapped.observe_in_reach]
     columns = [c for c, keep in zip(columns, observed) if keep]

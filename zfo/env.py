@@ -69,6 +69,8 @@ class ZebrafishEnv(gym.Env):
     where it is but not which way it faces.
     observe_heading=True appends the world-frame heading as (cos(heading), sin(heading)), after (x, y)
     (default False): with observe_position, enough to steer toward a place.
+    observe_glucose=False drops the glucose level from the observation (default True; an ablation: the
+    agent cannot tell how hungry it is, though reward and starvation still depend on glucose).
     eat_attempt_resets_cooldown=True makes a failed EAT cost something: an attempt restarts the cooldown
     whether or not it eats (default False: only a successful eat does, as in GridWorld).
     food_regrowth_interval (s, default None = off) grows food_per_regrowth pellets (default 1), placed
@@ -104,7 +106,7 @@ class ZebrafishEnv(gym.Env):
                  in_range_reward_rate=IN_RANGE_REWARD_RATE, starvation_penalty=STARVATION_PENALTY,
                  reward_scale=None, obs_mode="nearest", n_nearest=1, sensing_range=None,
                  observe_can_eat=True, observe_in_reach=True, observe_wall=False, observe_position=False,
-                 observe_heading=False,
+                 observe_heading=False, observe_glucose=True,
                  eat_attempt_resets_cooldown=False,
                  eat_press_resets_cooldown=False, seed=None):
         super().__init__()
@@ -177,15 +179,18 @@ class ZebrafishEnv(gym.Env):
         self.hit_wall = False                               # whether the last move pushed into a wall
         self.observe_position = observe_position            # True: (x, y) in arena coordinates observed
         self.observe_heading = observe_heading              # True: world-frame (cos, sin) of the heading observed
+        self.observe_glucose = observe_glucose              # False: glucose level left out of the observation
 
         # ranges of the different actions
         self.action_space = spaces.Box(low=np.array([0.0, -1.0, 0.0], dtype=np.float32),
                                        high=np.array([1.0, 1.0, 1.0], dtype=np.float32))
-        obs_low = ([0.0] + [0.0] * observe_can_eat + [0.0] * observe_wall   # glucose, can_eat, hit_wall
+        obs_low = ([0.0] * observe_glucose + [0.0] * observe_can_eat + [0.0] * observe_wall   # glucose, can_eat, hit_wall
                    + [-1.0, -1.0] * observe_position                        # x, y
                    + [-1.0, -1.0] * observe_heading)                        # cos, sin of the heading
         if obs_mode == "nearest":
             obs_low += ([0.0, -1.0, -1.0] + [0.0] * observe_in_reach) * n_nearest   # proximity, cos, sin, in_reach per pellet
+        if not obs_low:
+            raise ValueError("the observation is empty: obs_mode='internal' needs at least one internal input")
         # observation_space maps the range of all possible observations
         # needed for Gymnasium to know the shape and bounds of the observation space, and for checks
         self.observation_space = spaces.Box(low=np.array(obs_low, dtype=np.float32),
@@ -330,9 +335,11 @@ class ZebrafishEnv(gym.Env):
         """
         Internal state [glucose, can_eat, hit_wall, x, y, cos(heading), sin(heading)], then
         (obs_mode="nearest") the flattened (n_nearest, 4) food sensor, without the columns that
-        observe_can_eat / observe_in_reach / observe_wall / observe_position / observe_heading leave out.
+        observe_glucose / observe_can_eat / observe_in_reach / observe_wall / observe_position / observe_heading
+        leave out.
         """
-        internal = ([self.glucose / self.glucose_max] + [float(self.can_eat())] * self.observe_can_eat
+        internal = ([self.glucose / self.glucose_max] * self.observe_glucose
+                    + [float(self.can_eat())] * self.observe_can_eat
                     + [float(self.hit_wall)] * self.observe_wall
                     + list(self._scaled_position()) * self.observe_position
                     + [math.cos(self.heading), math.sin(self.heading)] * self.observe_heading)
